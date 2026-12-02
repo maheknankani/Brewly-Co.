@@ -91,8 +91,8 @@ export const LiveChatWidget = () => {
         title="Open Barista AI Live Chat"
       >
         <div className="relative">
-          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-forest-700 border border-amberGold-400 flex items-center justify-center text-sm shadow">
-            ☕
+          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-forest-700 border border-amberGold-400 flex items-center justify-center text-cream-100 shadow">
+            <MessageSquare size={15} className="sm:w-4 sm:h-4" />
           </div>
           <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 border border-espresso-900 animate-pulse"></span>
         </div>
@@ -115,8 +115,8 @@ export const LiveChatWidget = () => {
       {/* Chat Header */}
       <div className="bg-espresso-900 text-cream-100 p-4 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-full bg-forest-700 border border-amberGold-500/50 flex items-center justify-center font-bold">
-            ☕
+          <div className="w-9 h-9 rounded-full bg-forest-700 border border-amberGold-500/50 flex items-center justify-center text-amberGold-400">
+            <MessageSquare size={18} />
           </div>
           <div>
             <h3 className="font-serif font-bold text-base flex items-center gap-1.5">
