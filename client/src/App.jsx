@@ -22,7 +22,6 @@ import { AdminLoginModal } from './components/AdminLoginModal';
 import { OrderHistoryModal } from './components/OrderHistoryModal';
 import { FreeDeliverySubModal } from './components/FreeDeliverySubModal';
 import { CustomCursor } from './components/CustomCursor';
-import { ScrollToTop } from './components/ScrollToTop';
 import { BackgroundEffect } from './components/BackgroundEffect';
 
 const AppContent = () => {
@@ -81,9 +80,6 @@ const AppContent = () => {
       <LiveChatWidget />
       <RewardsModal />
       <AdminLoginModal />
-
-      {/* Smooth Scroll To Top Button */}
-      <ScrollToTop />
 
       {/* Toast Notification */}
       {toastMessage && (

@@ -17,26 +17,26 @@ export const Footer = () => {
   };
 
   return (
-    <footer className="bg-espresso-900 text-cream-100 border-t border-espresso-800 py-16">
+    <footer className="bg-espresso-900 text-cream-100 border-t border-espresso-800 py-6 sm:py-16">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         
         {/* Four Columns Layout */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-10 pb-12 border-b border-espresso-800">
+        <div className="grid grid-cols-3 md:grid-cols-4 gap-4 sm:gap-10 pb-5 sm:pb-12 border-b border-espresso-800">
           
-          {/* Column 1: Brand Info */}
-          <div className="space-y-4">
-            <h2 className="font-serif text-3xl font-bold tracking-tight text-cream-100">
+          {/* Column 1: Brand Info — full width on mobile */}
+          <div className="col-span-3 md:col-span-1 space-y-1.5 sm:space-y-4">
+            <h2 className="font-serif text-xl sm:text-3xl font-bold tracking-tight text-cream-100">
               Brewly
             </h2>
-            <p className="text-xs text-cream-200/70 leading-relaxed font-sans">
+            <p className="text-[11px] sm:text-xs text-cream-200/70 leading-relaxed font-sans">
               Discover Your Perfect Brew. Specialty coffee harvested at peak ripeness, roasted in small batches and delivered fresh.
             </p>
           </div>
 
           {/* Column 2: Shop */}
-          <div className="space-y-3 text-xs">
-            <h3 className="font-serif font-bold text-base text-amberGold-400">Shop</h3>
-            <ul className="space-y-2 text-cream-200/80 font-sans">
+          <div className="space-y-2 sm:space-y-3 text-xs">
+            <h3 className="font-serif font-bold text-sm sm:text-base text-amberGold-400">Shop</h3>
+            <ul className="space-y-1.5 sm:space-y-2 text-cream-200/80 font-sans">
               <li><button onClick={() => handleNavClick('shop')} className="hover:text-amberGold-400">All Coffee</button></li>
               <li><button onClick={() => handleNavClick('shop')} className="hover:text-amberGold-400">Single Origin</button></li>
               <li><button onClick={() => handleNavClick('shop')} className="hover:text-amberGold-400">Signature Blends</button></li>
@@ -46,9 +46,9 @@ export const Footer = () => {
           </div>
 
           {/* Column 3: Learn */}
-          <div className="space-y-3 text-xs">
-            <h3 className="font-serif font-bold text-base text-amberGold-400">Learn</h3>
-            <ul className="space-y-2 text-cream-200/80 font-sans">
+          <div className="space-y-2 sm:space-y-3 text-xs">
+            <h3 className="font-serif font-bold text-sm sm:text-base text-amberGold-400">Learn</h3>
+            <ul className="space-y-1.5 sm:space-y-2 text-cream-200/80 font-sans">
               <li><button onClick={() => handleNavClick('home', 'coffee-finder')} className="hover:text-amberGold-400">Coffee Finder</button></li>
               <li><button onClick={() => handleNavClick('home', 'customizer-box')} className="hover:text-amberGold-400">Brewing Guides</button></li>
               <li><button onClick={() => handleNavClick('about')} className="hover:text-amberGold-400">Our Story</button></li>
@@ -57,9 +57,9 @@ export const Footer = () => {
           </div>
 
           {/* Column 4: Support */}
-          <div className="space-y-3 text-xs">
-            <h3 className="font-serif font-bold text-base text-amberGold-400">Support</h3>
-            <ul className="space-y-2 text-cream-200/80 font-sans">
+          <div className="space-y-2 sm:space-y-3 text-xs">
+            <h3 className="font-serif font-bold text-sm sm:text-base text-amberGold-400">Support</h3>
+            <ul className="space-y-1.5 sm:space-y-2 text-cream-200/80 font-sans">
               <li><button onClick={() => handleNavClick('faq')} className="hover:text-amberGold-400">Contact Support</button></li>
               <li><button onClick={() => handleNavClick('faq')} className="hover:text-amberGold-400">Shipping Info</button></li>
               <li><button onClick={() => handleNavClick('faq')} className="hover:text-amberGold-400">Returns & Guarantees</button></li>
@@ -70,9 +70,9 @@ export const Footer = () => {
         </div>
 
         {/* Bottom copyright & legal */}
-        <div className="pt-8 flex flex-col sm:flex-row items-center justify-between text-[11px] text-cream-200/50">
+        <div className="pt-4 sm:pt-8 flex flex-col sm:flex-row items-center justify-between text-[11px] text-cream-200/50 gap-1 sm:gap-0">
           <div>© 2026 Brewly. All rights reserved.</div>
-          <div className="flex gap-4 mt-2 sm:mt-0">
+          <div className="flex gap-4">
             <button onClick={() => handleNavClick('faq')} className="hover:text-amberGold-400">Privacy Policy</button>
             <span>•</span>
             <button onClick={() => handleNavClick('faq')} className="hover:text-amberGold-400">Terms of Service</button>

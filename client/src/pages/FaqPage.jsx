@@ -86,15 +86,17 @@ export const FaqPage = () => {
         </p>
 
         {/* Live Search Bar */}
-        <div className="pt-4 max-w-xl mx-auto relative">
-          <input
-            type="text"
-            placeholder="Search questions (e.g. shipping, subscriptions, freshness)..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            className="w-full bg-cream-50 border border-cream-300 rounded-full px-5 py-3.5 pl-12 text-sm text-espresso-900 focus:outline-none focus:border-forest-700 shadow-sm placeholder:text-espresso-900/50"
-          />
-          <Search size={18} className="absolute left-4 top-4 text-espresso-900/50" />
+        <div className="pt-4 max-w-xl mx-auto">
+          <div className="relative">
+            <input
+              type="text"
+              placeholder="Search questions (e.g. shipping, subscriptions, freshness)..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full bg-cream-50 border border-cream-300 rounded-full px-5 py-3.5 pl-12 text-sm text-espresso-900 focus:outline-none focus:border-forest-700 shadow-sm placeholder:text-espresso-900/50"
+            />
+            <Search size={18} className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-espresso-900/50" />
+          </div>
         </div>
       </section>
 
