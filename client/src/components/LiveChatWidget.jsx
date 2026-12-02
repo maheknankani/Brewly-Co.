@@ -87,21 +87,15 @@ export const LiveChatWidget = () => {
     return (
       <button
         onClick={() => setIsChatOpen(true)}
-        className="fixed bottom-20 right-4 sm:bottom-6 sm:right-6 z-50 bg-espresso-900 hover:bg-forest-700 text-cream-100 p-3 sm:px-5 sm:py-3 rounded-full shadow-2xl border border-amberGold-500/50 flex items-center gap-2 sm:gap-3 transition-all duration-300 hover:scale-105 group cursor-pointer"
+        className="fixed bottom-10 right-4 sm:bottom-6 sm:right-6 z-50 bg-espresso-900 hover:bg-forest-700 text-cream-100 p-3 rounded-full shadow-2xl border border-amberGold-500/50 flex items-center justify-center transition-all duration-300 hover:scale-105 group cursor-pointer"
         title="Open Barista AI Live Chat"
+        aria-label="Open Barista AI Live Chat"
       >
         <div className="relative">
           <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-forest-700 border border-amberGold-400 flex items-center justify-center text-cream-100 shadow">
             <MessageSquare size={15} className="sm:w-4 sm:h-4" />
           </div>
           <span className="absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-emerald-400 border border-espresso-900 animate-pulse"></span>
-        </div>
-        <div className="hidden sm:block text-left">
-          <div className="text-xs font-serif font-bold text-cream-100 flex items-center gap-1.5">
-            <span>Barista AI Chat</span>
-            <Sparkles size={12} className="text-amberGold-400" />
-          </div>
-          <div className="text-[10px] text-amberGold-400 font-mono">Ask about grinds &amp; roasts</div>
         </div>
       </button>
     );
