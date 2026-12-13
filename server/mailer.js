@@ -3,20 +3,22 @@ const nodemailer = require('nodemailer');
 let cachedTransporter = null;
 let cachedConfigKey = null;
 
+const cleanEnv = (val) => (val || '').trim().replace(/^["']|["']$/g, '');
+
 const hasSmtpConfig = () => {
-  if (process.env.BREVO_API_KEY?.trim() || process.env.RESEND_API_KEY?.trim()) {
+  if (cleanEnv(process.env.BREVO_API_KEY) || cleanEnv(process.env.RESEND_API_KEY)) {
     return true;
   }
-  const user = process.env.SMTP_USER;
-  const pass = process.env.SMTP_PASS?.replace(/\s+/g, '');
+  const user = cleanEnv(process.env.SMTP_USER);
+  const pass = cleanEnv(process.env.SMTP_PASS).replace(/\s+/g, '');
   return Boolean(user && pass);
 };
 
 const createTransporter = () => {
-  const host = process.env.SMTP_HOST || 'smtp.gmail.com';
+  const host = cleanEnv(process.env.SMTP_HOST) || 'smtp.gmail.com';
   const port = parseInt(process.env.SMTP_PORT, 10) || 587;
-  const user = process.env.SMTP_USER;
-  const pass = process.env.SMTP_PASS?.replace(/\s+/g, '');
+  const user = cleanEnv(process.env.SMTP_USER);
+  const pass = cleanEnv(process.env.SMTP_PASS).replace(/\s+/g, '');
 
   if (!user || !pass) {
     throw new Error('SMTP credentials missing in environment variables');
@@ -56,10 +58,11 @@ const createTransporter = () => {
  * falling back to Nodemailer SMTP locally or on non-restricted hosts.
  */
 const deliverEmail = async ({ toEmail, toName, subject, html }) => {
-  const senderName = process.env.SMTP_FROM_NAME || 'Brewly Coffee';
-  const senderEmail = process.env.BREVO_SENDER_EMAIL || process.env.SMTP_USER || 'orders@brewly.com';
-  const brevoKey = process.env.BREVO_API_KEY?.trim();
-  const resendKey = process.env.RESEND_API_KEY?.trim();
+  const senderName = cleanEnv(process.env.SMTP_FROM_NAME) || 'Brewly Coffee';
+  const smtpUser = cleanEnv(process.env.SMTP_USER);
+  const senderEmail = cleanEnv(process.env.BREVO_SENDER_EMAIL) || smtpUser || 'orders@brewly.com';
+  const brevoKey = cleanEnv(process.env.BREVO_API_KEY);
+  const resendKey = cleanEnv(process.env.RESEND_API_KEY);
 
   if (brevoKey) {
     const res = await fetch('https://api.brevo.com/v3/smtp/email', {
@@ -109,7 +112,7 @@ const deliverEmail = async ({ toEmail, toName, subject, html }) => {
 
   const transporter = createTransporter();
   return transporter.sendMail({
-    from: `"${senderName}" <${senderEmail}>`,
+    from: `"${senderName}" <${smtpUser}>`,
     to: toEmail,
     subject,
     html
