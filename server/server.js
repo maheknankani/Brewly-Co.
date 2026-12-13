@@ -14,7 +14,7 @@ const {
   Notification,
   FreeDeliverySub
 } = require('./db');
-const { sendOrderConfirmationEmail, sendStatusUpdateEmail } = require('./mailer');
+const { hasSmtpConfig, sendOrderConfirmationEmail, sendStatusUpdateEmail } = require('./mailer');
 const {
   hashPassword,
   verifyPassword,
@@ -44,6 +44,44 @@ app.use(express.json());
 connectDB();
 
 // API Routes
+
+// Lightweight health check for backend warm-up and uptime probes
+app.get('/api/health', (req, res) => {
+  res.json({
+    success: true,
+    status: 'ok',
+    dbReady: mongoose.connection.readyState === 1
+  });
+});
+
+// Aggregate quantities per product and decrement stock in parallel without racing duplicate SKUs
+const decrementStockForItems = async (items) => {
+  if (!Array.isArray(items) || items.length === 0) return;
+
+  const qtyByProduct = new Map();
+  for (const item of items) {
+    const pId = item.productId || item.id;
+    const qty = Number(item.quantity) || 1;
+    if (pId) {
+      qtyByProduct.set(String(pId), (qtyByProduct.get(String(pId)) || 0) + qty);
+    }
+  }
+
+  await Promise.all(
+    Array.from(qtyByProduct.entries()).map(async ([pId, qty]) => {
+      const product = await Product.findOne({
+        $or: [
+          { id: pId },
+          { _id: mongoose.Types.ObjectId.isValid(pId) ? pId : null }
+        ]
+      });
+      if (product && typeof product.stock === 'number') {
+        product.stock = Math.max(0, product.stock - qty);
+        await product.save();
+      }
+    })
+  );
+};
 
 // --- ADMIN AUTH ENDPOINTS ---
 app.post('/api/admin/login', async (req, res) => {
@@ -332,36 +370,19 @@ app.post('/api/orders', async (req, res) => {
 
     await newOrder.save();
 
-    // 1. Decrement product stock inventory in MongoDB
-    if (Array.isArray(newOrder.items)) {
-      for (const item of newOrder.items) {
-        const pId = item.productId || item.id;
-        const qty = Number(item.quantity) || 1;
-        if (pId) {
-          const product = await Product.findOne({
-            $or: [
-              { id: pId },
-              { _id: mongoose.Types.ObjectId.isValid(pId) ? pId : null }
-            ]
-          });
-          if (product && typeof product.stock === 'number') {
-            product.stock = Math.max(0, product.stock - qty);
-            await product.save();
-          }
-        }
-      }
-    }
+    // Run independent post-order MongoDB Atlas writes concurrently to minimize latency
+    const postOrderOps = [decrementStockForItems(newOrder.items)];
 
-    // 2. Mark coupon / promo code as used in MongoDB
     const couponCode = req.body.discountCode || req.body.code;
     if (couponCode) {
-      await Discount.findOneAndUpdate(
-        { code: String(couponCode).toUpperCase() },
-        { $set: { isUsed: true }, $inc: { usageCount: 1 } }
+      postOrderOps.push(
+        Discount.findOneAndUpdate(
+          { code: String(couponCode).toUpperCase() },
+          { $set: { isUsed: true }, $inc: { usageCount: 1 } }
+        ).catch(e => console.warn('Discount update note:', e.message))
       );
     }
 
-    // 3. Create customer account notification in MongoDB
     if (newOrder.customerEmail) {
       const notif = new Notification({
         id: 'NOTIF-' + Date.now(),
@@ -369,25 +390,30 @@ app.post('/api/orders', async (req, res) => {
         customerEmail: newOrder.customerEmail.toLowerCase(),
         title: 'Order Confirmed',
         message: `Your order #${newOrder.id} has been placed successfully and is being prepared.`,
-        date: new Date(),
+        status: 'Processing',
         read: false
       });
-      await notif.save().catch(e => console.warn('Notification save note:', e.message));
+      postOrderOps.push(notif.save().catch(e => console.warn('Notification save note:', e.message)));
     }
 
-    // 4. Dispatch real SMTP email — await so we can report success/failure
-    let emailSent = false;
-    let emailError = null;
-    try {
-      await sendOrderConfirmationEmail(newOrder);
-      emailSent = true;
-      console.log(`✅ Order confirmation email sent for #${newOrder.id} to ${newOrder.customerEmail}`);
-    } catch (err) {
-      emailError = err.message;
-      console.error('❌ Failed to dispatch order confirmation email:', err.message);
+    await Promise.all(postOrderOps);
+
+    // Dispatch SMTP email asynchronously so external mail latency/timeouts never block checkout
+    const emailQueued = hasSmtpConfig() && Boolean(newOrder.customerEmail);
+    if (emailQueued) {
+      setImmediate(() => {
+        sendOrderConfirmationEmail(newOrder)
+          .then(() => {
+            console.log(`✅ Order confirmation email sent for #${newOrder.id} to ${newOrder.customerEmail}`);
+            return Order.updateOne({ id: newOrder.id }, { $set: { confirmationEmailSent: true } });
+          })
+          .catch(err => {
+            console.error('❌ Failed to dispatch order confirmation email:', err.message);
+          });
+      });
     }
 
-    res.status(201).json({ success: true, order: newOrder, emailSent, emailError });
+    res.status(201).json({ success: true, order: newOrder, emailQueued, emailSent: false });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -1542,31 +1568,16 @@ app.post('/api/verify-checkout-session', async (req, res) => {
 
     await newOrder.save();
 
-    // 2. Decrement product stock inventory
-    if (Array.isArray(newOrder.items)) {
-      for (const item of newOrder.items) {
-        const pId = item.productId || item.id;
-        const qty = Number(item.quantity) || 1;
-        if (pId) {
-          const product = await Product.findOne({
-            $or: [
-              { id: pId },
-              { _id: mongoose.Types.ObjectId.isValid(pId) ? pId : null }
-            ]
-          });
-          if (product && typeof product.stock === 'number') {
-            product.stock = Math.max(0, product.stock - qty);
-            await product.save();
-          }
-        }
-      }
-    }
+    // 2. Decrement product stock inventory & mark coupon / notify in parallel
+    const postVerifyOps = [decrementStockForItems(newOrder.items)];
 
     // 3. Mark coupon code as used if provided
     if (metadata.discountCode) {
-      await Discount.findOneAndUpdate(
-        { code: String(metadata.discountCode).toUpperCase() },
-        { $set: { isUsed: true }, $inc: { usageCount: 1 } }
+      postVerifyOps.push(
+        Discount.findOneAndUpdate(
+          { code: String(metadata.discountCode).toUpperCase() },
+          { $set: { isUsed: true }, $inc: { usageCount: 1 } }
+        ).catch(e => console.warn('Discount update note:', e.message))
       );
     }
 
@@ -1578,11 +1589,13 @@ app.post('/api/verify-checkout-session', async (req, res) => {
         customerEmail: newOrder.customerEmail.toLowerCase(),
         title: 'Stripe Payment Confirmed',
         message: `Payment confirmed for order #${newOrder.id} via Stripe. Roasting ritual initiated!`,
-        date: new Date(),
+        status: 'Processing',
         read: false
       });
-      await notif.save().catch(e => console.warn('Notification save note:', e.message));
+      postVerifyOps.push(notif.save().catch(e => console.warn('Notification save note:', e.message)));
     }
+
+    await Promise.all(postVerifyOps);
 
     // 5. Dispatch the SMTP confirmation email before reporting its status
     let emailSent = false;

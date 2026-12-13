@@ -42,6 +42,11 @@ export const CheckoutPage = () => {
   const [isProcessing, setIsProcessing] = useState(false);
   const [completedOrder, setCompletedOrder] = useState(null);
 
+  // Warm up backend on mount (helps avoid Render cold-start latency on submit)
+  useEffect(() => {
+    api.healthCheck().catch(() => {});
+  }, []);
+
   // Handle return from Stripe Hosted Checkout
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -153,11 +158,16 @@ export const CheckoutPage = () => {
 
         const emailMsg = res.emailSent
           ? `🎉 COD Order confirmed! Confirmation email sent to ${form.email}`
+          : res.emailQueued
+          ? `🎉 COD Order confirmed! Confirmation email is being sent to ${form.email}`
           : `🎉 COD Order placed! (Email delivery pending — check SMTP config)`;
         showToast(emailMsg);
+      } else {
+        showToast(res.message || res.error || 'Could not place order. Please try again.');
       }
     } catch (err) {
       console.error('Checkout error:', err);
+      showToast('Unable to complete order right now. Please try again.');
     } finally {
       setIsProcessing(false);
     }

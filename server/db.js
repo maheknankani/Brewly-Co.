@@ -46,43 +46,46 @@ const connectDB = async () => {
 
 const seedInitialData = async () => {
   try {
-    // Seed products only when database is empty
-const productCount = await Product.countDocuments();
+    // Check all collection counts in parallel to minimize cold-start latency on Atlas
+    const [
+      productCount,
+      orderCount,
+      subCount,
+      discCount,
+      revCount,
+      chatCount,
+      adminCount,
+      fdSubCount
+    ] = await Promise.all([
+      Product.countDocuments(),
+      Order.countDocuments(),
+      Subscription.countDocuments(),
+      Discount.countDocuments(),
+      Review.countDocuments(),
+      ChatMessage.countDocuments(),
+      Admin.countDocuments(),
+      FreeDeliverySub.countDocuments()
+    ]);
 
-if (productCount === 0) {
-  await Product.insertMany(initialProducts);
-  console.log('🌱 Initial coffee products added successfully');
-} else {
-  console.log('✅ Existing products preserved');
-}
+    const seedOps = [];
 
-    const orderCount = await Order.countDocuments();
-    if (orderCount === 0) {
-      await Order.insertMany(initialOrders);
+    if (productCount === 0) {
+      seedOps.push(Product.insertMany(initialProducts).then(() => console.log('🌱 Initial coffee products added successfully')));
+    } else {
+      console.log('✅ Existing products preserved');
     }
 
-    const subCount = await Subscription.countDocuments();
-    if (subCount === 0) {
-      await Subscription.insertMany(initialSubscriptions);
-    }
+    if (orderCount === 0) seedOps.push(Order.insertMany(initialOrders));
+    if (subCount === 0) seedOps.push(Subscription.insertMany(initialSubscriptions));
+    if (discCount === 0) seedOps.push(Discount.insertMany(initialDiscounts));
+    if (revCount === 0) seedOps.push(Review.insertMany(initialReviews));
+    if (chatCount === 0) seedOps.push(ChatMessage.insertMany(initialChatMessages));
 
-    const discCount = await Discount.countDocuments();
-    if (discCount === 0) {
-      await Discount.insertMany(initialDiscounts);
-    }
-
-    const revCount = await Review.countDocuments();
-    if (revCount === 0) {
-      await Review.insertMany(initialReviews);
-    }
-
-    const chatCount = await ChatMessage.countDocuments();
-    if (chatCount === 0) {
-      await ChatMessage.insertMany(initialChatMessages);
+    if (seedOps.length > 0) {
+      await Promise.all(seedOps);
     }
 
     // Seed default master admin from environment configuration if no admin exists
-    const adminCount = await Admin.countDocuments();
     if (adminCount === 0) {
       const defaultUsername = (process.env.ADMIN_USER || 'admin').toLowerCase();
       const defaultEmail = (process.env.ADMIN_EMAIL || 'admin@brewly.com').toLowerCase();
@@ -114,7 +117,6 @@ if (productCount === 0) {
     }
 
     // Seed initial Free Delivery Subscriptions
-    const fdSubCount = await FreeDeliverySub.countDocuments();
     if (fdSubCount === 0) {
       const now = new Date();
       const oneMonthLater = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);

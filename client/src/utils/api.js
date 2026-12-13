@@ -22,6 +22,12 @@ const getAuthHeaders = () => {
 };
 
 export const api = {
+  // Lightweight health check for backend warm-up
+  async healthCheck() {
+    const res = await fetch(`${BASE_URL}/health`);
+    return handleResponse(res);
+  },
+
   // Products
   async getProducts() {
     const res = await fetch(`${BASE_URL}/products`);
@@ -79,7 +85,7 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(orderData)
     });
-    return res.json();
+    return handleResponse(res);
   },
   async updateOrderStatus(id, status) {
     const res = await fetch(`${BASE_URL}/orders/${id}/status`, {

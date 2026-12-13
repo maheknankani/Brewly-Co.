@@ -1,5 +1,17 @@
 const nodemailer = require('nodemailer');
 
+let cachedTransporter = null;
+let cachedConfigKey = null;
+
+const hasSmtpConfig = () => {
+  if (process.env.BREVO_API_KEY?.trim() || process.env.RESEND_API_KEY?.trim()) {
+    return true;
+  }
+  const user = process.env.SMTP_USER;
+  const pass = process.env.SMTP_PASS?.replace(/\s+/g, '');
+  return Boolean(user && pass);
+};
+
 const createTransporter = () => {
   const host = process.env.SMTP_HOST || 'smtp.gmail.com';
   const port = parseInt(process.env.SMTP_PORT, 10) || 587;
@@ -10,10 +22,22 @@ const createTransporter = () => {
     throw new Error('SMTP credentials missing in environment variables');
   }
 
-  return nodemailer.createTransport({
+  const configKey = `${host}:${port}:${user}`;
+  if (cachedTransporter && cachedConfigKey === configKey) {
+    return cachedTransporter;
+  }
+
+  cachedConfigKey = configKey;
+  cachedTransporter = nodemailer.createTransport({
     host,
     port,
     secure: port === 465,
+    pool: true,
+    maxConnections: 3,
+    family: 4, // Prefer IPv4 to avoid cloud container IPv6 connection hangs
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
     auth: {
       user,
       pass
@@ -22,12 +46,79 @@ const createTransporter = () => {
       rejectUnauthorized: false
     }
   });
+
+  return cachedTransporter;
+};
+
+/**
+ * Send transactional email via HTTPS API (Brevo/Resend) when configured so
+ * Render Free Tier outbound SMTP port blocks (25/465/587) are bypassed,
+ * falling back to Nodemailer SMTP locally or on non-restricted hosts.
+ */
+const deliverEmail = async ({ toEmail, toName, subject, html }) => {
+  const senderName = process.env.SMTP_FROM_NAME || 'Brewly Coffee';
+  const senderEmail = process.env.BREVO_SENDER_EMAIL || process.env.SMTP_USER || 'orders@brewly.com';
+  const brevoKey = process.env.BREVO_API_KEY?.trim();
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+
+  if (brevoKey) {
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'accept': 'application/json',
+        'content-type': 'application/json',
+        'api-key': brevoKey
+      },
+      body: JSON.stringify({
+        sender: { name: senderName, email: senderEmail },
+        to: [{ email: toEmail, name: toName || toEmail }],
+        subject,
+        htmlContent: html
+      }),
+      signal: AbortSignal.timeout(10000)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(`Brevo API error (${res.status}): ${data.message || JSON.stringify(data)}`);
+    }
+    return { messageId: data.messageId || 'brevo-sent', provider: 'brevo' };
+  }
+
+  if (resendKey) {
+    const fromHeader = process.env.RESEND_FROM || `${senderName} <${senderEmail}>`;
+    const res = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'authorization': `Bearer ${resendKey}`
+      },
+      body: JSON.stringify({
+        from: fromHeader,
+        to: [toEmail],
+        subject,
+        html
+      }),
+      signal: AbortSignal.timeout(10000)
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(`Resend API error (${res.status}): ${data.message || JSON.stringify(data)}`);
+    }
+    return { messageId: data.id || 'resend-sent', provider: 'resend' };
+  }
+
+  const transporter = createTransporter();
+  return transporter.sendMail({
+    from: `"${senderName}" <${senderEmail}>`,
+    to: toEmail,
+    subject,
+    html
+  });
 };
 
 const sendOrderConfirmationEmail = async (order) => {
-  const transporter = createTransporter();
-  const senderEmail = process.env.SMTP_USER;
-  const senderName = process.env.SMTP_FROM_NAME || 'Brewly coffee';
+  const senderEmail = process.env.BREVO_SENDER_EMAIL || process.env.SMTP_USER || 'orders@brewly.com';
+  const clientUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
 
   const recipientEmail = order.customerEmail;
   const recipientName = order.customerName || (recipientEmail ? recipientEmail.split('@')[0] : 'Valued Customer');
@@ -151,7 +242,7 @@ const sendOrderConfirmationEmail = async (order) => {
                     <p style="color: #F7F4EE; margin: 0 0 12px 0; font-size: 13px;">
                       Track your order roasting progress and live delivery updates anytime:
                     </p>
-                    <a href="http://localhost:5173" style="background-color: #D99B26; color: #1C1310; text-decoration: none; font-weight: bold; font-size: 13px; padding: 12px 28px; border-radius: 30px; display: inline-block;">
+                    <a href="${clientUrl}" style="background-color: #D99B26; color: #1C1310; text-decoration: none; font-weight: bold; font-size: 13px; padding: 12px 28px; border-radius: 30px; display: inline-block;">
                       Track Order #${order.id || 'BRW-9482'}
                     </a>
                   </div>
@@ -174,23 +265,20 @@ const sendOrderConfirmationEmail = async (order) => {
     </html>
   `;
 
-  const mailOptions = {
-    from: `"${senderName}" <${senderEmail}>`,
-    to: recipientEmail,
+  const info = await deliverEmail({
+    toEmail: recipientEmail,
+    toName: recipientName,
     subject: `☕ Order Confirmation #${order.id || 'BRW-9482'} - Brewly Coffee Roasters`,
     html: htmlContent
-  };
-
-  const info = await transporter.sendMail(mailOptions);
-  console.log(`✉️ SMTP Email dispatched successfully to ${recipientEmail}! Message ID: ${info.messageId}`);
+  });
+  console.log(`✉️ Confirmation email dispatched successfully to ${recipientEmail}! Message ID: ${info.messageId}`);
   return info;
 };
 
 const sendStatusUpdateEmail = async (order, status, notifTitle, notifMessage) => {
   try {
-    const transporter = createTransporter();
-    const senderEmail = process.env.SMTP_USER;
-    const senderName = process.env.SMTP_FROM_NAME || 'Brewly Coffee';
+    const senderEmail = process.env.BREVO_SENDER_EMAIL || process.env.SMTP_USER || 'orders@brewly.com';
+    const clientUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
 
     const recipientEmail = order.customerEmail;
     const recipientName = order.customerName || (recipientEmail ? recipientEmail.split('@')[0] : 'Valued Customer');
@@ -284,7 +372,7 @@ const sendStatusUpdateEmail = async (order, status, notifTitle, notifMessage) =>
                     <p style="color: #F7F4EE; margin: 0 0 12px 0; font-size: 13px;">
                       Check live tracking and notification history in your account:
                     </p>
-                    <a href="http://localhost:5173" style="background-color: #D99B26; color: #1C1310; text-decoration: none; font-weight: bold; font-size: 13px; padding: 12px 28px; border-radius: 30px; display: inline-block;">
+                    <a href="${clientUrl}" style="background-color: #D99B26; color: #1C1310; text-decoration: none; font-weight: bold; font-size: 13px; padding: 12px 28px; border-radius: 30px; display: inline-block;">
                       View Order Portal
                     </a>
                   </div>
@@ -307,14 +395,12 @@ const sendStatusUpdateEmail = async (order, status, notifTitle, notifMessage) =>
     </html>
     `;
 
-    const mailOptions = {
-      from: `"${senderName}" <${senderEmail}>`,
-      to: recipientEmail,
+    const info = await deliverEmail({
+      toEmail: recipientEmail,
+      toName: recipientName,
       subject: `☕ Order #${order.id || ''} Update: ${notifMessage}`,
       html: htmlContent
-    };
-
-    const info = await transporter.sendMail(mailOptions);
+    });
     console.log(`✉️ Status update email dispatched to ${recipientEmail} for Order #${order.id}: "${notifMessage}" (Message ID: ${info.messageId})`);
     return info;
   } catch (err) {
@@ -323,6 +409,7 @@ const sendStatusUpdateEmail = async (order, status, notifTitle, notifMessage) =>
 };
 
 module.exports = {
+  hasSmtpConfig,
   createTransporter,
   sendOrderConfirmationEmail,
   sendStatusUpdateEmail
