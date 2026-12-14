@@ -83,6 +83,24 @@ const decrementStockForItems = async (items) => {
   );
 };
 
+// Dispatch order confirmation email asynchronously without blocking checkout responses
+const queueOrderConfirmationEmail = (order) => {
+  const emailQueued = hasSmtpConfig() && Boolean(order?.customerEmail);
+  if (emailQueued) {
+    setImmediate(() => {
+      sendOrderConfirmationEmail(order)
+        .then(() => {
+          console.log(`✅ Order confirmation email sent for #${order.id} to ${order.customerEmail}`);
+          return Order.updateOne({ id: order.id }, { $set: { confirmationEmailSent: true } });
+        })
+        .catch(err => {
+          console.error(`❌ Failed to dispatch order confirmation email for #${order.id}:`, err.message);
+        });
+    });
+  }
+  return emailQueued;
+};
+
 // --- ADMIN AUTH ENDPOINTS ---
 app.post('/api/admin/login', async (req, res) => {
   try {
@@ -398,20 +416,7 @@ app.post('/api/orders', async (req, res) => {
 
     await Promise.all(postOrderOps);
 
-    // Dispatch SMTP email asynchronously so external mail latency/timeouts never block checkout
-    const emailQueued = hasSmtpConfig() && Boolean(newOrder.customerEmail);
-    if (emailQueued) {
-      setImmediate(() => {
-        sendOrderConfirmationEmail(newOrder)
-          .then(() => {
-            console.log(`✅ Order confirmation email sent for #${newOrder.id} to ${newOrder.customerEmail}`);
-            return Order.updateOne({ id: newOrder.id }, { $set: { confirmationEmailSent: true } });
-          })
-          .catch(err => {
-            console.error('❌ Failed to dispatch order confirmation email:', err.message);
-          });
-      });
-    }
+    const emailQueued = queueOrderConfirmationEmail(newOrder);
 
     res.status(201).json({ success: true, order: newOrder, emailQueued, emailSent: false });
   } catch (err) {
@@ -1447,22 +1452,14 @@ app.post('/api/verify-checkout-session', async (req, res) => {
     // 1. Prevent duplicate orders for the same Stripe checkout session
     let existingOrder = await Order.findOne({ stripePaymentId: sessionId });
     if (existingOrder) {
-      let emailSent = existingOrder.confirmationEmailSent;
-      if (!emailSent) {
-        try {
-          await sendOrderConfirmationEmail(existingOrder);
-          existingOrder.confirmationEmailSent = true;
-          await existingOrder.save();
-          emailSent = true;
-        } catch (err) {
-          console.error(`Failed to dispatch order confirmation email for Order #${existingOrder.id}:`, err.message);
-        }
-      }
+      const emailSent = Boolean(existingOrder.confirmationEmailSent);
+      const emailQueued = !emailSent ? queueOrderConfirmationEmail(existingOrder) : false;
 
       return res.json({
         success: true,
         order: existingOrder,
         emailSent,
+        emailQueued,
         message: 'Order already verified and confirmed'
       });
     }
@@ -1597,21 +1594,14 @@ app.post('/api/verify-checkout-session', async (req, res) => {
 
     await Promise.all(postVerifyOps);
 
-    // 5. Dispatch the SMTP confirmation email before reporting its status
-    let emailSent = false;
-    try {
-      await sendOrderConfirmationEmail(newOrder);
-      newOrder.confirmationEmailSent = true;
-      await newOrder.save();
-      emailSent = true;
-    } catch (err) {
-      console.error(`Failed to dispatch order confirmation email for Order #${newOrder.id}:`, err.message);
-    }
+    // 5. Dispatch confirmation email asynchronously (same fast path as COD)
+    const emailQueued = queueOrderConfirmationEmail(newOrder);
 
     res.json({
       success: true,
       message: 'Stripe payment verified successfully! Order created.',
-      emailSent,
+      emailSent: false,
+      emailQueued,
       order: newOrder
     });
   } catch (err) {

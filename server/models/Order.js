@@ -4,6 +4,12 @@ const OrderSchema = new mongoose.Schema({
   id: { type: String, required: true, unique: true },
   customerName: { type: String, required: true },
   customerEmail: { type: String, required: true },
+  customerPhone: { type: String },
+  paymentMethod: { type: String },
+  paymentStatus: { type: String },
+  stripePaymentId: { type: String, index: true },
+  stripeGatewayStatus: { type: String },
+  discountCode: { type: String },
   date: { type: Date, default: Date.now },
   items: [
     {

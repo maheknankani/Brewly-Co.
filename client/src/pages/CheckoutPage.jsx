@@ -58,7 +58,7 @@ export const CheckoutPage = () => {
       api.verifyCheckoutSession({ sessionId })
         .then(res => {
           if (res.success && res.order) {
-            setCompletedOrder({ ...res.order, confirmationEmailSent: res.emailSent });
+            setCompletedOrder({ ...res.order, confirmationEmailSent: res.emailSent, emailQueued: res.emailQueued });
             setTrackedOrder(res.order);
             addOrderToHistory(res.order);
             if (res.order.customerEmail) {
@@ -73,6 +73,8 @@ export const CheckoutPage = () => {
             });
             showToast(res.emailSent
               ? '💳 Stripe payment verified! Order confirmation email sent.'
+              : res.emailQueued
+              ? '💳 Stripe payment verified! Confirmation email is being sent.'
               : '💳 Stripe payment verified! The order confirmation email could not be sent.');
           } else {
             showToast(res.message || 'Unable to verify your Stripe payment. Please try again or contact support.');
@@ -232,7 +234,7 @@ export const CheckoutPage = () => {
               <div className="flex items-center gap-1.5 font-bold text-xs text-forest-700">
                 <Mail size={14} />
                 <span>
-                  {completedOrder.stripePaymentId && !completedOrder.confirmationEmailSent
+                  {completedOrder.stripePaymentId && !completedOrder.confirmationEmailSent && !completedOrder.emailQueued
                     ? 'Email Confirmation Pending'
                     : 'Email Confirmation Sent'}
                 </span>
@@ -241,7 +243,7 @@ export const CheckoutPage = () => {
                 {completedOrder.customerEmail}
               </p>
               <div className="text-[10px] bg-forest-700/10 text-forest-800 p-1.5 rounded font-mono mt-1">
-                {completedOrder.stripePaymentId && !completedOrder.confirmationEmailSent
+                {completedOrder.stripePaymentId && !completedOrder.confirmationEmailSent && !completedOrder.emailQueued
                   ? 'Order saved; email delivery failed'
                   : 'Receipt & details dispatched'}
               </div>
