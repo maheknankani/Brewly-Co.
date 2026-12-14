@@ -53,7 +53,7 @@ const AppContent = () => {
   };
 
   return (
-    <div className="min-h-screen flex flex-col justify-between bg-cream-100 text-espresso-900 font-sans selection:bg-amberGold-500 selection:text-white relative overflow-x-hidden">
+    <div className="min-h-screen flex flex-col justify-between bg-cream-100 text-espresso-900 font-sans selection:bg-amberGold-500 selection:text-white relative overflow-x-clip">
       
       {/* Ambient Coffee Background Effect */}
       <BackgroundEffect />
