@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useStore } from '../context/StoreContext';
-import { ShoppingBag, Heart, Award, ShieldCheck, Menu, Clock, Truck, Lock } from 'lucide-react';
+import { ShoppingBag, Heart, Award, ShieldCheck, Menu, Clock, Truck, Lock, Bell } from 'lucide-react';
 
 export const Navbar = () => {
   const {
@@ -20,7 +20,8 @@ export const Navbar = () => {
     setSelectedProductDetail,
     discounts,
     subscriberCode,
-    showToast
+    showToast,
+    unreadNotificationCount
   } = useStore();
 
   const [isScrolled, setIsScrolled] = useState(false);
@@ -200,6 +201,20 @@ export const Navbar = () => {
               title="Order History"
             >
               <Clock size={17} />
+            </button>
+
+            {/* Notifications Bell — sm+ only */}
+            <button
+              onClick={() => handleNavClick('order-history')}
+              className={`relative p-1.5 hidden sm:flex transition-colors ${currentPage === 'order-history' ? 'text-forest-700' : 'text-espresso-900 hover:text-forest-700'}`}
+              title={`Delivery Notifications (${unreadNotificationCount} unread)`}
+            >
+              <Bell size={17} />
+              {unreadNotificationCount > 0 && (
+                <span className="absolute top-0.5 right-0.5 bg-amberGold-500 text-white text-[8px] font-bold w-3.5 h-3.5 rounded-full flex items-center justify-center">
+                  {unreadNotificationCount}
+                </span>
+              )}
             </button>
 
             {/* Rewards — hidden on mobile, sm+ only */}

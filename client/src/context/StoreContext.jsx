@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef } from 'react';
 import { api } from '../utils/api';
 import { fallbackProducts } from '../data/fallbackProducts';
 
@@ -402,17 +402,34 @@ export const StoreProvider = ({ children }) => {
   // Notifications State & Logic
   const [notifications, setNotifications] = useState([]);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
+  const seenNotifIdsRef = useRef(new Set());
+  const notifInitializedForEmailRef = useRef('');
 
   const fetchNotifications = async () => {
     try {
       const email = user.email ? user.email.trim().toLowerCase() : '';
       if (!email) {
         setNotifications([]);
+        seenNotifIdsRef.current = new Set();
+        notifInitializedForEmailRef.current = '';
         return;
       }
       const res = await api.getNotifications(email);
       if (res.success && Array.isArray(res.notifications)) {
-        setNotifications(res.notifications);
+        const list = res.notifications;
+        if (notifInitializedForEmailRef.current !== email) {
+          seenNotifIdsRef.current = new Set(list.map(n => n.id));
+          notifInitializedForEmailRef.current = email;
+        } else {
+          const freshUnread = list.filter(n => !n.read && !seenNotifIdsRef.current.has(n.id));
+          list.forEach(n => seenNotifIdsRef.current.add(n.id));
+          if (freshUnread.length > 0) {
+            const newest = freshUnread[0];
+            showToast(`🔔 Order #${newest.orderId}: ${newest.message}`);
+            fetchUserOrders(email);
+          }
+        }
+        setNotifications(list);
       }
     } catch (e) {
       console.warn('Error fetching notifications:', e.message);

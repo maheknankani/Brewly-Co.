@@ -446,12 +446,16 @@ app.patch('/api/orders/:id/status', protect, adminOnly, async (req, res) => {
     const statuses = ['Processing', 'Roasted', 'Shipped', 'Out for Delivery', 'Delivered'];
     const statusIdx = statuses.indexOf(status);
     if (statusIdx !== -1) {
+      const completedCount = status === 'Delivered' ? 5 : status === 'Out for Delivery' ? 4 : statusIdx + 1;
       order.trackingSteps.forEach((step, idx) => {
-        if (idx <= statusIdx + 1) step.completed = true;
+        if (idx < completedCount) step.completed = true;
       });
     }
 
     await order.save();
+
+    let createdNotification = null;
+    const emailQueued = oldStatus !== status && hasSmtpConfig() && Boolean(order.customerEmail);
 
     // Trigger Notification ONLY when status actually changes
     if (oldStatus !== status) {
@@ -472,7 +476,7 @@ app.patch('/api/orders/:id/status', protect, adminOnly, async (req, res) => {
       const notificationDoc = new Notification({
         id: 'notif-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
         orderId: order.id,
-        customerEmail: order.customerEmail || '',
+        customerEmail: (order.customerEmail || '').trim().toLowerCase(),
         customerPhone: order.customerPhone || '',
         title: notifTitle,
         message: notifMessage,
@@ -481,16 +485,18 @@ app.patch('/api/orders/:id/status', protect, adminOnly, async (req, res) => {
         createdAt: new Date()
       });
 
-      await notificationDoc.save();
+      createdNotification = await notificationDoc.save();
       console.log(`🔔 Notification saved to MongoDB for Order ${order.id}: "${notifMessage}"`);
 
       // Send status update email to customer asynchronously
-      sendStatusUpdateEmail(order, status, notifTitle, notifMessage).catch(err => {
-        console.error('Failed to send status update email:', err.message);
-      });
+      if (emailQueued) {
+        sendStatusUpdateEmail(order, status, notifTitle, notifMessage).catch(err => {
+          console.error('Failed to send status update email:', err.message);
+        });
+      }
     }
 
-    res.json({ success: true, order });
+    res.json({ success: true, order, notification: createdNotification, emailQueued });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }

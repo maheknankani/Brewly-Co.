@@ -76,8 +76,10 @@ export const api = {
     return res.json();
   },
   async getOrder(id) {
-    const res = await fetch(`${BASE_URL}/orders/${id}`);
-    return res.json();
+    const cleanId = String(id || '').trim().replace(/^order\s*/i, '').replace(/^#/, '').trim();
+    if (!cleanId) return { success: false, message: 'Order ID is required' };
+    const res = await fetch(`${BASE_URL}/orders/${encodeURIComponent(cleanId)}`);
+    return handleResponse(res);
   },
   async createOrder(orderData) {
     const res = await fetch(`${BASE_URL}/orders`, {
@@ -88,7 +90,7 @@ export const api = {
     return handleResponse(res);
   },
   async updateOrderStatus(id, status) {
-    const res = await fetch(`${BASE_URL}/orders/${id}/status`, {
+    const res = await fetch(`${BASE_URL}/orders/${encodeURIComponent(id)}/status`, {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
@@ -96,7 +98,7 @@ export const api = {
       },
       body: JSON.stringify({ status })
     });
-    return res.json();
+    return handleResponse(res);
   },
 
   // Subscriptions

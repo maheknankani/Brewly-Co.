@@ -1,6 +1,6 @@
 import React from 'react';
 import { useStore } from '../context/StoreContext';
-import { X, Clock, Truck, MapPin, CreditCard, Banknote, Calendar, Award } from 'lucide-react';
+import { X, Clock, Truck, MapPin, CreditCard, Banknote, Calendar, Award, Bell } from 'lucide-react';
 
 export const OrderHistoryModal = () => {
   const {
@@ -9,7 +9,9 @@ export const OrderHistoryModal = () => {
     userOrdersHistory,
     setTrackedOrder,
     setIsTrackerOpen,
-    setCurrentPage
+    setCurrentPage,
+    notifications,
+    markNotificationRead
   } = useStore();
 
   if (!isOrderHistoryOpen) return null;
@@ -45,8 +47,37 @@ export const OrderHistoryModal = () => {
           </button>
         </div>
 
-        {/* Orders Feed */}
+        {/* Orders & Notifications Feed */}
         <div className="flex-1 overflow-y-auto pr-1 space-y-4">
+          {Array.isArray(notifications) && notifications.length > 0 && (
+            <div className="bg-cream-200/70 border border-cream-300 rounded-2xl p-4 space-y-2">
+              <div className="flex items-center justify-between text-xs font-bold text-espresso-900">
+                <span className="flex items-center gap-1.5 font-serif text-sm">
+                  <Bell size={15} className="text-forest-700" />
+                  <span>Delivery Status Updates</span>
+                </span>
+                <span className="text-[10px] font-mono text-forest-700">{notifications.length}</span>
+              </div>
+              <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                {notifications.slice(0, 5).map(n => (
+                  <div
+                    key={n.id}
+                    onClick={() => !n.read && markNotificationRead(n.id)}
+                    className={`p-2.5 rounded-xl border text-xs cursor-pointer transition-colors ${
+                      n.read ? 'bg-cream-100/60 border-cream-300' : 'bg-cream-100 border-amberGold-500/60 font-semibold'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[10px] font-bold text-amberGold-600">ORDER #{n.orderId} • {n.status}</span>
+                      {!n.read && <span className="text-[9px] text-amberGold-600 font-bold">NEW</span>}
+                    </div>
+                    <p className="text-espresso-900 mt-0.5">{n.message}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           {(!Array.isArray(userOrdersHistory) || userOrdersHistory.length === 0) ? (
             <div className="text-center py-16 space-y-3">
               <div className="w-16 h-16 bg-cream-200 text-espresso-900/40 rounded-full flex items-center justify-center mx-auto text-2xl font-serif">

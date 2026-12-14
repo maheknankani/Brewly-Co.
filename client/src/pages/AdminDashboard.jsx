@@ -26,7 +26,9 @@ export const AdminDashboard = () => {
     appliedDiscount,
     setAppliedDiscount,
     subscriberCode,
-    setSubscriberCode
+    setSubscriberCode,
+    fetchNotifications,
+    fetchUserOrders
   } = useStore();
 
   const [activeTab, setActiveTab] = useState('products'); // 'products', 'analytics', 'orders', 'inventory', 'subscriptions', 'discounts'
@@ -216,11 +218,20 @@ export const AdminDashboard = () => {
     try {
       const res = await api.updateOrderStatus(id, status);
       if (res.success) {
-        showToast(`Order #${id} status updated to ${status}`);
+        showToast(
+          res.emailQueued
+            ? `Order #${id} updated to ${status} — notification & email queued!`
+            : `Order #${id} status updated to ${status}`
+        );
         loadAdminData();
+        fetchNotifications();
+        fetchUserOrders();
+      } else {
+        showToast(res.message || res.error || 'Failed to update order status');
       }
     } catch (err) {
       console.error('Error updating order status:', err);
+      showToast('Error updating order status');
     }
   };
 
