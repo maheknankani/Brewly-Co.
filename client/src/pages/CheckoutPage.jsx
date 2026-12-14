@@ -142,9 +142,16 @@ export const CheckoutPage = () => {
 
       const res = await api.createOrder(orderPayload);
       if (res.success) {
-        setCompletedOrder(res.order);
-        setTrackedOrder(res.order);
-        addOrderToHistory(res.order);
+        const confirmedOrder = {
+          ...res.order,
+          paymentMethod: res.order?.paymentMethod || 'Cash on Delivery (COD)',
+          customerPhone: res.order?.customerPhone || form.phone,
+          confirmationEmailSent: res.emailSent,
+          emailQueued: res.emailQueued
+        };
+        setCompletedOrder(confirmedOrder);
+        setTrackedOrder(confirmedOrder);
+        addOrderToHistory(confirmedOrder);
         if (form.email) {
           setCustomerAccount(form.email, form.name);
         }
@@ -270,7 +277,9 @@ export const CheckoutPage = () => {
             </div>
             <div className="flex justify-between font-bold text-espresso-900">
               <span>Payment Method</span>
-              <span className="text-forest-700">{completedOrder.paymentMethod || 'Online Card Payment'}</span>
+              <span className="text-forest-700">
+                {completedOrder.paymentMethod || (paymentMethod === 'cash' ? 'Cash on Delivery (COD)' : 'Online Card Payment')}
+              </span>
             </div>
             {completedOrder.stripePaymentId && (
               <div className="flex justify-between font-bold text-indigo-900 font-mono text-[11px] bg-indigo-50 p-2 rounded-lg border border-indigo-100">
