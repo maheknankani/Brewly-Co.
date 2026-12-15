@@ -188,10 +188,24 @@ export const OrderTrackerModal = () => {
               </div>
             </div>
 
-            <div className="bg-forest-700 text-cream-100 px-3.5 py-1.5 rounded-full text-xs font-bold font-mono tracking-wider shadow-sm">
+            <div className={`px-3.5 py-1.5 rounded-full text-xs font-bold font-mono tracking-wider shadow-sm ${
+              orderStatus === 'Cancelled' ? 'bg-red-600 text-white' : 'bg-forest-700 text-cream-100'
+            }`}>
               Status: {orderStatus}
             </div>
           </div>
+
+          {orderStatus === 'Cancelled' && (
+            <div className="bg-red-50 border border-red-200 rounded-2xl p-3.5 text-xs text-red-900 space-y-1">
+              <div className="font-bold">This order has been cancelled.</div>
+              {activeOrder.cancellationReason && <div>Reason: <strong>{activeOrder.cancellationReason}</strong></div>}
+              {activeOrder.cancelledAt && (
+                <div className="font-mono text-[10px] text-red-700">
+                  Cancelled at: {new Date(activeOrder.cancelledAt).toLocaleString()}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Timeline Steps */}
           <div className="space-y-4">

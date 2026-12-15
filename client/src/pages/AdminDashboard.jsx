@@ -5,7 +5,7 @@ import {
   LineChart, Line, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
 } from 'recharts';
 import {
-  LayoutDashboard, Package, ShoppingCart, Tag, AlertTriangle, Plus, Edit, Trash2, CheckCircle, Clock, RefreshCw, DollarSign, Award, ArrowUpRight, LogOut, Lock, ShieldAlert, Search, Filter, X, Eye, AlertCircle, Calendar, Power, Star, Truck
+  LayoutDashboard, Package, ShoppingCart, Tag, AlertTriangle, Plus, Edit, Trash2, CheckCircle, Clock, RefreshCw, DollarSign, Award, ArrowUpRight, LogOut, Lock, ShieldAlert, Search, Filter, X, Eye, AlertCircle, Calendar, Power, Star, Truck, Download, FileText
 } from 'lucide-react';
 
 export const AdminDashboard = () => {
@@ -28,10 +28,13 @@ export const AdminDashboard = () => {
     subscriberCode,
     setSubscriberCode,
     fetchNotifications,
-    fetchUserOrders
+    fetchUserOrders,
+    adminActiveTab,
+    setAdminActiveTab
   } = useStore();
 
-  const [activeTab, setActiveTab] = useState('products'); // 'products', 'analytics', 'orders', 'inventory', 'subscriptions', 'discounts'
+  const activeTab = adminActiveTab || 'products';
+  const setActiveTab = setAdminActiveTab; // 'products', 'analytics', 'orders', 'inventory', 'subscriptions', 'discounts'
   
   // Data States
   const [analytics, setAnalytics] = useState(null);
@@ -40,11 +43,46 @@ export const AdminDashboard = () => {
   const [discounts, setDiscounts] = useState([]);
   const [loadingData, setLoadingData] = useState(false);
 
-  // Search & Filters for Products Table
+  // Search & Filters for Products Table & Orders
   const [searchQuery, setSearchQuery] = useState('');
   const [roastFilter, setRoastFilter] = useState('All');
   const [categoryFilter, setCategoryFilter] = useState('All');
   const [stockFilter, setStockFilter] = useState('All');
+  const [orderStatusFilter, setOrderStatusFilter] = useState('All Orders');
+
+  // Monthly Revenue Report State (Single Calendar Month Only)
+  const nowDate = new Date();
+  const [reportMonth, setReportMonth] = useState(nowDate.getMonth() + 1);
+  const [reportYear, setReportYear] = useState(nowDate.getFullYear());
+  const [isDownloadingReport, setIsDownloadingReport] = useState(false);
+
+  const reportMonthNames = [
+    'January', 'February', 'March', 'April', 'May', 'June',
+    'July', 'August', 'September', 'October', 'November', 'December'
+  ];
+  const currentYearNum = nowDate.getFullYear();
+  const reportYearOptions = Array.from({ length: 5 }, (_, idx) => currentYearNum - idx);
+
+  const handleDownloadMonthlyReport = async () => {
+    setIsDownloadingReport(true);
+    try {
+      const { blob, filename } = await api.downloadMonthlyRevenueReport(reportYear, reportMonth);
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      showToast(`Downloaded ${filename}`);
+    } catch (err) {
+      console.error('Monthly report download error:', err);
+      showToast(err.message || 'Failed to download monthly revenue report');
+    } finally {
+      setIsDownloadingReport(false);
+    }
+  };
 
   // Modals & Active Edit/Delete States
   const [showAddModal, setShowAddModal] = useState(false);
@@ -473,7 +511,7 @@ export const AdminDashboard = () => {
             {' '}· Role: <span className="text-cream-100 font-semibold">{adminUser?.role || 'admin'}</span>
           </p>
 
-          {/* Action buttons — side by side on all sizes */}
+          {/* Action button */}
           <div className="flex gap-2 mt-4">
             <button
               onClick={handleOpenAddModal}
@@ -481,14 +519,6 @@ export const AdminDashboard = () => {
             >
               <Plus size={15} />
               <span>Add Product</span>
-            </button>
-            <button
-              onClick={adminLogout}
-              className="flex-1 sm:flex-none bg-red-600 hover:bg-red-700 text-white px-3 sm:px-4 py-2.5 rounded-xl text-xs font-bold shadow-md flex items-center justify-center gap-1.5 transition-all border border-red-500/40 cursor-pointer"
-              title="Logout Admin Session"
-            >
-              <LogOut size={15} />
-              <span>Logout</span>
             </button>
           </div>
         </div>
@@ -677,6 +707,59 @@ export const AdminDashboard = () => {
         {/* TAB 2: SALES & ANALYTICS */}
         {activeTab === 'analytics' && analytics && (
           <div className="space-y-8">
+
+            {/* Monthly Revenue PDF Report Exporter (Single Calendar Month Only) */}
+            <div className="bg-espresso-900 text-cream-100 border border-amberGold-500/30 rounded-3xl p-5 sm:p-6 shadow-md flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+              <div className="flex items-start sm:items-center gap-3.5">
+                <div className="w-11 h-11 rounded-2xl bg-amberGold-500/15 border border-amberGold-500/40 text-amberGold-400 flex items-center justify-center shrink-0">
+                  <FileText size={20} />
+                </div>
+                <div>
+                  <span className="text-[10px] font-mono uppercase tracking-widest text-amberGold-400 font-bold block">
+                    Financial Statement • Single Calendar Month
+                  </span>
+                  <h3 className="font-serif text-xl font-bold text-cream-100">Monthly Revenue Report (PDF)</h3>
+                  <p className="text-xs text-cream-200/70 mt-0.5">
+                    Includes paid Stripe &amp; COD revenue, confirmed refunds deducted, net revenue, order counts, and units sold.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 shrink-0">
+                <select
+                  aria-label="Select Report Month"
+                  value={reportMonth}
+                  onChange={(e) => setReportMonth(Number(e.target.value))}
+                  className="bg-espresso-800 border border-espresso-700 text-cream-100 rounded-xl px-3 py-2.5 text-xs font-semibold focus:outline-none focus:border-amberGold-400"
+                >
+                  {reportMonthNames.map((name, idx) => (
+                    <option key={name} value={idx + 1}>{name}</option>
+                  ))}
+                </select>
+
+                <select
+                  aria-label="Select Report Year"
+                  value={reportYear}
+                  onChange={(e) => setReportYear(Number(e.target.value))}
+                  className="bg-espresso-800 border border-espresso-700 text-cream-100 rounded-xl px-3 py-2.5 text-xs font-semibold focus:outline-none focus:border-amberGold-400"
+                >
+                  {reportYearOptions.map((yr) => (
+                    <option key={yr} value={yr}>{yr}</option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  onClick={handleDownloadMonthlyReport}
+                  disabled={isDownloadingReport}
+                  className="w-full sm:w-auto bg-amberGold-500 hover:bg-amberGold-400 text-espresso-900 font-bold text-xs px-4 py-2.5 rounded-xl shadow-md transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+                >
+                  <Download size={15} className={isDownloadingReport ? 'animate-bounce' : ''} />
+                  <span>{isDownloadingReport ? 'Generating PDF...' : 'Download Monthly Report'}</span>
+                </button>
+              </div>
+            </div>
+
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
               <div className="bg-cream-200/80 border border-cream-300 p-6 rounded-2xl shadow-sm">
                 <div className="text-xs font-bold uppercase text-espresso-900/60">Total Revenue</div>
@@ -692,7 +775,7 @@ export const AdminDashboard = () => {
                 <div className="text-xs font-bold uppercase text-espresso-900/60">Total Orders</div>
                 <div className="text-3xl font-serif font-bold text-espresso-900 mt-1">{analytics.totalOrders || 0}</div>
                 <div className="text-[11px] text-forest-700 font-semibold mt-2 flex items-center gap-1">
-                  <ArrowUpRight size={14} /> {analytics.fulfillmentRate || 0}% fulfillment rate
+                  <ArrowUpRight size={14} /> {analytics.fulfillmentRate || 0}% fulfillment • {analytics.cancelledOrdersCount || 0} cancelled
                 </div>
               </div>
 
@@ -750,40 +833,108 @@ export const AdminDashboard = () => {
         )}
 
         {/* TAB 3: CUSTOMER ORDERS */}
-        {activeTab === 'orders' && (
-          <div className="space-y-4">
-            <h2 className="font-serif text-2xl font-bold text-espresso-900">Manage Orders & Fulfillment ({orders.length})</h2>
+        {activeTab === 'orders' && (() => {
+          const orderStatuses = ['All Orders', 'Processing', 'Roasted', 'Shipped', 'Out for Delivery', 'Delivered', 'Cancelled'];
+          const filteredOrders = orderStatusFilter === 'All Orders'
+            ? orders
+            : orders.filter(o => o.status === orderStatusFilter);
 
-            {orders.length === 0 ? (
+          return (
+          <div className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <h2 className="font-serif text-2xl font-bold text-espresso-900">Manage Orders & Fulfillment ({filteredOrders.length})</h2>
+              <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-1">
+                {orderStatuses.map(st => {
+                  const count = st === 'All Orders' ? orders.length : orders.filter(o => o.status === st).length;
+                  const active = orderStatusFilter === st;
+                  return (
+                    <button
+                      key={st}
+                      onClick={() => setOrderStatusFilter(st)}
+                      className={`px-3 py-1.5 rounded-xl text-[11px] font-bold shrink-0 border transition-all cursor-pointer ${
+                        active
+                          ? st === 'Cancelled'
+                            ? 'bg-red-600 text-white border-red-600 shadow'
+                            : 'bg-forest-700 text-cream-100 border-forest-700 shadow'
+                          : 'bg-cream-100 text-espresso-900 border-cream-300 hover:bg-cream-200'
+                      }`}
+                    >
+                      {st} ({count})
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {filteredOrders.length === 0 ? (
               <div className="bg-cream-200/60 border border-cream-300 rounded-2xl p-12 text-center space-y-2">
                 <ShoppingCart size={40} className="mx-auto text-espresso-900/30" />
-                <p className="font-serif text-lg font-bold text-espresso-900">0 / No data</p>
-                <p className="text-xs text-espresso-900/60">No customer orders have been recorded in MongoDB yet.</p>
+                <p className="font-serif text-lg font-bold text-espresso-900">0 / No matching orders</p>
+                <p className="text-xs text-espresso-900/60">No orders found for "{orderStatusFilter}" filter.</p>
               </div>
             ) : (
               <div className="space-y-4">
-                {orders.map(ord => (
-                  <div key={ord.id} className="bg-cream-200/70 border border-cream-300 rounded-2xl p-6 space-y-4 shadow-sm">
+                {filteredOrders.map(ord => (
+                  <div key={ord.id} className={`border rounded-2xl p-6 space-y-4 shadow-sm ${
+                    ord.status === 'Cancelled' ? 'bg-red-50/40 border-red-200' : 'bg-cream-200/70 border-cream-300'
+                  }`}>
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 border-b border-cream-300 pb-3">
                       <div>
-                        <span className="font-mono text-xs font-bold text-amberGold-600">ORDER #{ord.id}</span>
+                        <div className="flex items-center gap-2">
+                          <span className="font-mono text-xs font-bold text-amberGold-600">ORDER #{ord.id}</span>
+                          {ord.status === 'Cancelled' && (
+                            <span className="bg-red-600 text-white text-[10px] font-mono font-bold px-2 py-0.5 rounded-full uppercase">
+                              Cancelled
+                            </span>
+                          )}
+                        </div>
                         <h3 className="font-serif text-lg font-bold text-espresso-900">{ord.customerName} ({ord.customerEmail})</h3>
                       </div>
                       <div className="flex items-center gap-2">
                         <span className="text-xs font-semibold text-espresso-900">Status:</span>
-                        <select
-                          value={ord.status}
-                          onChange={(e) => handleUpdateOrderStatus(ord.id, e.target.value)}
-                          className="bg-cream-100 border border-cream-300 rounded-xl px-3 py-1.5 text-xs font-bold text-forest-700 focus:outline-none"
-                        >
-                          <option value="Processing">Processing</option>
-                          <option value="Roasted">Roasted</option>
-                          <option value="Shipped">Shipped</option>
-                          <option value="Out for Delivery">Out for Delivery</option>
-                          <option value="Delivered">Delivered</option>
-                        </select>
+                        {ord.status === 'Cancelled' ? (
+                          <span className="bg-red-100 text-red-800 border border-red-300 rounded-xl px-3 py-1.5 text-xs font-bold">
+                            Cancelled (Locked)
+                          </span>
+                        ) : (
+                          <select
+                            value={ord.status}
+                            onChange={(e) => handleUpdateOrderStatus(ord.id, e.target.value)}
+                            className="bg-cream-100 border border-cream-300 rounded-xl px-3 py-1.5 text-xs font-bold text-forest-700 focus:outline-none"
+                          >
+                            <option value="Processing">Processing</option>
+                            <option value="Roasted">Roasted</option>
+                            <option value="Shipped">Shipped</option>
+                            <option value="Out for Delivery">Out for Delivery</option>
+                            <option value="Delivered">Delivered</option>
+                          </select>
+                        )}
                       </div>
                     </div>
+
+                    {ord.status === 'Cancelled' && (
+                      <div className="bg-red-50 border border-red-200 rounded-xl p-3 text-xs text-red-900 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="space-y-0.5">
+                          <div><strong>Cancellation Reason:</strong> {ord.cancellationReason || 'Not specified'}</div>
+                          {ord.refundStatus && ord.refundStatus !== 'None' ? (
+                            <div className="font-mono text-[11px] text-indigo-800">
+                              <strong>Stripe Refund:</strong> {ord.refundStatus}
+                              {ord.refundAmount ? ` ($${Number(ord.refundAmount).toFixed(2)})` : ''}
+                              {ord.refundId ? ` • ${ord.refundId}` : ''}
+                            </div>
+                          ) : (
+                            <div className="font-mono text-[11px] text-espresso-900/70">
+                              Payment: {ord.paymentMethod || 'Cash on Delivery (COD)'} (No refund required)
+                            </div>
+                          )}
+                        </div>
+                        {ord.cancelledAt && (
+                          <span className="font-mono text-[11px] text-red-700 shrink-0">
+                            Cancelled: {new Date(ord.cancelledAt).toLocaleString()}
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
                       <div>
@@ -799,7 +950,13 @@ export const AdminDashboard = () => {
                         <div className="text-espresso-900">
                           {ord.shippingAddress?.address}, {ord.shippingAddress?.city}, {ord.shippingAddress?.state} {ord.shippingAddress?.zip}
                         </div>
-                        <div className="font-bold text-espresso-900 mt-2">Total Paid: ${ord.total.toFixed(2)}</div>
+                        <div className="font-bold text-espresso-900 mt-2">
+                          Total: ${Number(ord.total || 0).toFixed(2)} • {ord.paymentMethod || 'Online Card Payment'}
+                        </div>
+                        <div className="text-[11px] font-mono text-forest-700 mt-0.5">
+                          Payment Status: <strong>{ord.paymentStatus || (ord.paymentMethod?.includes('Cash') ? 'Pay on Delivery' : 'Paid')}</strong>
+                          {ord.refundStatus && ord.refundStatus !== 'None' ? ` · Refund: ${ord.refundStatus}` : ''}
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -807,7 +964,8 @@ export const AdminDashboard = () => {
               </div>
             )}
           </div>
-        )}
+          );
+        })()}
 
         {/* TAB 4: INVENTORY ALERTS & CONTROLS */}
         {activeTab === 'inventory' && (

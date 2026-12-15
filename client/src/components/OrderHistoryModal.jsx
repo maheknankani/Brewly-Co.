@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { useStore } from '../context/StoreContext';
-import { X, Clock, Truck, MapPin, CreditCard, Banknote, Calendar, Award, Bell } from 'lucide-react';
+import { CancelOrderModal } from './CancelOrderModal';
+import { X, Clock, Truck, MapPin, CreditCard, Banknote, Calendar, Award, Bell, XCircle } from 'lucide-react';
 
 export const OrderHistoryModal = () => {
   const {
@@ -11,8 +12,11 @@ export const OrderHistoryModal = () => {
     setIsTrackerOpen,
     setCurrentPage,
     notifications,
-    markNotificationRead
+    markNotificationRead,
+    cancelCustomerOrder
   } = useStore();
+
+  const [orderToCancel, setOrderToCancel] = useState(null);
 
   if (!isOrderHistoryOpen) return null;
 
@@ -143,8 +147,12 @@ export const OrderHistoryModal = () => {
                       </h4>
                     </div>
 
-                    <div className="flex items-center gap-2">
-                      <span className="bg-forest-700 text-cream-100 text-[11px] font-mono font-bold px-3 py-1 rounded-full shadow-sm">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`text-[11px] font-mono font-bold px-3 py-1 rounded-full shadow-sm ${
+                        ord.status === 'Cancelled'
+                          ? 'bg-red-600 text-white'
+                          : 'bg-forest-700 text-cream-100'
+                      }`}>
                         Status: {ord.status || 'Processing'}
                       </span>
                       <button
@@ -155,8 +163,34 @@ export const OrderHistoryModal = () => {
                         <Truck size={14} className="text-forest-700" />
                         <span>Track Live</span>
                       </button>
+                      {(ord.status === 'Processing' || ord.status === 'Roasted') && (
+                        <button
+                          onClick={() => setOrderToCancel(ord)}
+                          className="bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 px-3 py-1 rounded-xl text-xs font-bold flex items-center gap-1 transition-colors cursor-pointer"
+                        >
+                          <XCircle size={13} />
+                          <span>Cancel</span>
+                        </button>
+                      )}
                     </div>
                   </div>
+
+                  {ord.status === 'Cancelled' && (
+                    <div className="bg-red-50 border border-red-200 rounded-xl p-3 text-xs text-red-900 space-y-0.5">
+                      <div className="font-bold flex items-center justify-between gap-2">
+                        <span>Cancelled</span>
+                        {ord.cancelledAt && (
+                          <span className="font-mono text-[10px] text-red-700">
+                            {new Date(ord.cancelledAt).toLocaleString('en-US', { month: 'short', day: '2-digit', hour: '2-digit', minute: '2-digit' })}
+                          </span>
+                        )}
+                      </div>
+                      {ord.cancellationReason && <div>Reason: <strong>{ord.cancellationReason}</strong></div>}
+                      {ord.refundStatus && ord.refundStatus !== 'None' && (
+                        <div className="font-mono text-[10px] text-indigo-800">Refund: <strong>{ord.refundStatus}</strong></div>
+                      )}
+                    </div>
+                  )}
 
                   {/* Purchased Items List */}
                   {items.length > 0 && (
@@ -217,6 +251,11 @@ export const OrderHistoryModal = () => {
         </div>
 
       </div>
+      <CancelOrderModal
+        order={orderToCancel}
+        onClose={() => setOrderToCancel(null)}
+        onConfirmCancel={cancelCustomerOrder}
+      />
     </div>
   );
 };

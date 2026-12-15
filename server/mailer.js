@@ -411,9 +411,120 @@ const sendStatusUpdateEmail = async (order, status, notifTitle, notifMessage) =>
   }
 };
 
+const sendOrderCancellationEmail = async (order) => {
+  try {
+    const senderEmail = cleanEnv(process.env.BREVO_SENDER_EMAIL) || cleanEnv(process.env.SMTP_USER) || 'orders@brewly.com';
+    const clientUrl = (process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
+
+    const recipientEmail = order.customerEmail;
+    const recipientName = order.customerName || (recipientEmail ? recipientEmail.split('@')[0] : 'Valued Customer');
+
+    if (!recipientEmail) {
+      console.log(`⚠️ Order #${order.id || ''} has no customer email address. Cancellation email skipped.`);
+      return;
+    }
+
+    const cancelledDateStr = order.cancelledAt
+      ? new Date(order.cancelledAt).toLocaleString('en-US', { month: 'short', day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+      : new Date().toLocaleString('en-US', { month: 'short', day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+
+    const refundNote = order.refundStatus === 'Refunded'
+      ? `Refunded $${Number(order.refundAmount || order.total || 0).toFixed(2)} to your original Stripe payment method (Ref: ${order.refundId || 'Stripe'}).`
+      : order.refundStatus === 'Pending'
+      ? `Your Stripe refund ($${Number(order.refundAmount || order.total || 0).toFixed(2)}) has been initiated and is processing.`
+      : 'Cash on Delivery order — no payment was charged or refund required.';
+
+    const htmlContent = `
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta charset="utf-8">
+      <title>Order Cancelled - Brewly &amp; Co.</title>
+    </head>
+    <body style="margin: 0; padding: 0; background-color: #F7F4EE; font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; color: #1C1310;">
+      <table width="100%" cellpadding="0" cellspacing="0" style="background-color: #F7F4EE; padding: 30px 10px;">
+        <tr>
+          <td align="center">
+            <table width="600" cellpadding="0" cellspacing="0" style="background-color: #FFFFFF; border-radius: 16px; overflow: hidden; box-shadow: 0 10px 25px rgba(0,0,0,0.08); border: 1px solid #E6E1D7;">
+              <tr>
+                <td style="background-color: #1C1310; padding: 30px 40px; text-align: center;">
+                  <h1 style="color: #F7F4EE; margin: 0; font-family: Georgia, serif; font-size: 28px; letter-spacing: 1px;">Brewly &amp; Co.</h1>
+                  <p style="color: #D99B26; margin: 5px 0 0 0; font-size: 11px; text-transform: uppercase; letter-spacing: 2px;">ORDER CANCELLATION CONFIRMATION</p>
+                </td>
+              </tr>
+              <tr>
+                <td style="padding: 30px 40px 15px 40px;">
+                  <div style="background-color: #FEF2F2; border-left: 5px solid #DC2626; border-radius: 8px; padding: 20px; margin-bottom: 20px;">
+                    <h2 style="margin: 0 0 8px 0; color: #991B1B; font-family: Georgia, serif; font-size: 22px;">Order #${order.id} Cancelled</h2>
+                    <p style="margin: 0; color: #1C1310; font-size: 14px; line-height: 1.5;">
+                      Hello <strong>${recipientName}</strong>, your order has been cancelled as requested.
+                    </p>
+                  </div>
+                </td>
+              </tr>
+              <tr>
+                <td style="padding: 0 40px 20px 40px;">
+                  <table width="100%" cellpadding="12" cellspacing="0" style="background-color: #F9F7F3; border-radius: 12px; border: 1px solid #ECE7DE; font-size: 13px;">
+                    <tr style="border-bottom: 1px solid #ECE7DE;">
+                      <td style="color: #5a504b;">Order ID:</td>
+                      <td style="font-weight: bold; text-align: right;">#${order.id}</td>
+                    </tr>
+                    <tr style="border-bottom: 1px solid #ECE7DE;">
+                      <td style="color: #5a504b;">Reason:</td>
+                      <td style="font-weight: bold; text-align: right;">${order.cancellationReason || 'Customer requested cancellation'}</td>
+                    </tr>
+                    <tr style="border-bottom: 1px solid #ECE7DE;">
+                      <td style="color: #5a504b;">Cancelled At:</td>
+                      <td style="font-weight: bold; text-align: right;">${cancelledDateStr}</td>
+                    </tr>
+                    <tr style="border-bottom: 1px solid #ECE7DE;">
+                      <td style="color: #5a504b;">Payment Method:</td>
+                      <td style="font-weight: bold; text-align: right;">${order.paymentMethod || 'Cash on Delivery (COD)'}</td>
+                    </tr>
+                    <tr>
+                      <td style="color: #5a504b;">Refund Status:</td>
+                      <td style="font-weight: bold; text-align: right; color: #2D3E35;">${refundNote}</td>
+                    </tr>
+                  </table>
+                </td>
+              </tr>
+              <tr>
+                <td style="padding: 0 40px 35px 40px; text-align: center;">
+                  <a href="${clientUrl}" style="background-color: #2D3E35; color: #F7F4EE; text-decoration: none; font-weight: bold; font-size: 13px; padding: 12px 28px; border-radius: 30px; display: inline-block;">
+                    Return to Brewly &amp; Co.
+                  </a>
+                </td>
+              </tr>
+              <tr>
+                <td style="background-color: #F9F7F3; padding: 20px 40px; text-align: center; border-top: 1px solid #ECE7DE; font-size: 11px; color: #7a706b;">
+                  © 2026 Brewly &amp; Co. Roasters. Sent from ${senderEmail}
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+      </table>
+    </body>
+    </html>
+    `;
+
+    const info = await deliverEmail({
+      toEmail: recipientEmail,
+      toName: recipientName,
+      subject: `Order #${order.id} Cancelled - Brewly & Co.`,
+      html: htmlContent
+    });
+    console.log(`✉️ Cancellation email dispatched to ${recipientEmail} for Order #${order.id} (Message ID: ${info.messageId})`);
+    return info;
+  } catch (err) {
+    console.error(`❌ Failed to send cancellation email for Order #${order.id}:`, err.message);
+  }
+};
+
 module.exports = {
   hasSmtpConfig,
   createTransporter,
   sendOrderConfirmationEmail,
-  sendStatusUpdateEmail
+  sendStatusUpdateEmail,
+  sendOrderCancellationEmail
 };

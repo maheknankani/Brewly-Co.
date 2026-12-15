@@ -100,6 +100,21 @@ export const api = {
     });
     return handleResponse(res);
   },
+  async cancelOrder(id, cancellationReason) {
+    const cleanId = String(id || '').trim().replace(/^order\s*/i, '').replace(/^#/, '').trim();
+    const customerToken = localStorage.getItem('brewly_customer_token');
+    const adminToken = localStorage.getItem('brewly_admin_token');
+    const token = customerToken || adminToken;
+    const res = await fetch(`${BASE_URL}/orders/${encodeURIComponent(cleanId)}/cancel`, {
+      method: 'PATCH',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+      },
+      body: JSON.stringify({ cancellationReason })
+    });
+    return handleResponse(res);
+  },
 
   // Subscriptions
   async getSubscriptions() {
@@ -254,6 +269,32 @@ export const api = {
       headers: getAuthHeaders()
     });
     return res.json();
+  },
+  async downloadMonthlyRevenueReport(year, month) {
+    const token = localStorage.getItem('brewly_admin_token');
+    const res = await fetch(`${BASE_URL}/analytics/monthly-report?year=${encodeURIComponent(year)}&month=${encodeURIComponent(month)}`, {
+      headers: {
+        ...(token ? { 'Authorization': `Bearer ${token}` } : {})
+      }
+    });
+    if (!res.ok) {
+      const errData = await handleResponse(res);
+      throw new Error(errData?.message || `Failed to download report (${res.status})`);
+    }
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/pdf')) {
+      throw new Error('Server did not return a valid PDF document.');
+    }
+    const disposition = res.headers.get('content-disposition') || '';
+    const match = disposition.match(/filename="?([^"]+)"?/i);
+    const monthNames = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December'
+    ];
+    const fallbackName = `Brewly_Monthly_Revenue_Report_${monthNames[Number(month) - 1] || month}_${year}.pdf`;
+    const filename = match?.[1] || fallbackName;
+    const blob = await res.blob();
+    return { blob, filename };
   },
 
   // Admin Auth

@@ -44,7 +44,41 @@ export const StoreProvider = ({ children }) => {
   });
   const [isAdminLoginModalOpen, setIsAdminLoginModalOpen] = useState(false);
 
-  // Auto verify admin session token on mount
+  // Active Navigation Page & Admin Tab
+  const [currentPage, setCurrentPageState] = useState(() => (localStorage.getItem('brewly_admin_token') ? 'admin' : 'home'));
+  const [adminActiveTab, setAdminActiveTab] = useState('products'); // 'products', 'analytics', 'orders', 'inventory', 'subscriptions', 'discounts'
+
+  // User & Role State
+  const [role, setRole] = useState(() => (localStorage.getItem('brewly_admin_token') ? 'admin' : 'customer'));
+  const isAdminMode = Boolean(isAdminAuthenticated && role === 'admin');
+
+  const closeCustomerOverlays = () => {
+    setIsSidebarOpen(false);
+    setIsCartOpen(false);
+    setIsWishlistOpen(false);
+    setIsChatOpen(false);
+    setIsTrackerOpen(false);
+    setIsRewardsOpen(false);
+    setIsOrderHistoryOpen(false);
+    setIsNotificationsOpen(false);
+    setSelectedProductDetail(null);
+  };
+
+  const setCurrentPage = (page) => {
+    if (isAdminAuthenticated && role === 'admin') {
+      if (page !== 'admin') {
+        showToast('Customer storefront pages are disabled while signed in as Admin.');
+      }
+      setCurrentPageState('admin');
+      return;
+    }
+    if (page === 'admin') {
+      setIsAdminLoginModalOpen(true);
+      return;
+    }
+    setCurrentPageState(page);
+  };
+
   // Auto verify admin session token on mount
   useEffect(() => {
     const verifySession = async () => {
@@ -57,6 +91,8 @@ export const StoreProvider = ({ children }) => {
             localStorage.setItem('brewly_admin_profile', JSON.stringify(res.admin));
             setIsAdminAuthenticated(true);
             setRole('admin');
+            setCurrentPageState('admin');
+            closeCustomerOverlays();
           } else {
             adminLogout();
           }
@@ -72,8 +108,6 @@ export const StoreProvider = ({ children }) => {
     verifySession();
   }, []);
 
-  // User & Role State
-  const [role, setRole] = useState(() => (localStorage.getItem('brewly_admin_token') ? 'admin' : 'customer'));
   const [user, setUser] = useState(() => {
     try {
       const saved = localStorage.getItem('brewly_customer_user');
@@ -89,9 +123,6 @@ export const StoreProvider = ({ children }) => {
     };
   });
 
-  // Active Navigation Page
-  const [currentPage, setCurrentPage] = useState('home'); // 'home', 'shop', 'subscriptions', 'admin', 'checkout', 'profile'
-
   const adminLogin = async (username, password) => {
     try {
       const res = await api.adminLogin(username, password);
@@ -103,8 +134,10 @@ export const StoreProvider = ({ children }) => {
         }
         setIsAdminAuthenticated(true);
         setRole('admin');
-        setCurrentPage('admin');
+        setAdminActiveTab('products');
+        setCurrentPageState('admin');
         setIsAdminLoginModalOpen(false);
+        closeCustomerOverlays();
         showToast(`Welcome back, ${res.admin?.name || 'Head Roaster Admin'}! ☕`);
         return { success: true };
       } else {
@@ -121,20 +154,16 @@ export const StoreProvider = ({ children }) => {
     setIsAdminAuthenticated(false);
     setAdminUser(null);
     setRole('customer');
-    if (currentPage === 'admin') {
-      setCurrentPage('home');
-    }
+    setAdminActiveTab('products');
+    setCurrentPageState('home');
+    setIsSidebarOpen(false);
     showToast('Admin session signed out safely.');
   };
 
   const toggleAdminRole = () => {
-    if (isAdminAuthenticated) {
-      if (currentPage === 'admin') {
-        setCurrentPage('home');
-      } else {
-        setRole('admin');
-        setCurrentPage('admin');
-      }
+    if (isAdminAuthenticated && role === 'admin') {
+      setCurrentPageState('admin');
+      setAdminActiveTab('products');
     } else {
       setIsAdminLoginModalOpen(true);
     }
@@ -170,6 +199,13 @@ export const StoreProvider = ({ children }) => {
     }
     try {
       const res = await api.getMyOrders(targetEmail);
+      if (res.customerToken) {
+        try {
+          localStorage.setItem('brewly_customer_token', res.customerToken);
+        } catch (e) {
+          console.warn('Error saving customer token', e);
+        }
+      }
       if (res.success && Array.isArray(res.orders)) {
         setUserOrdersHistory(res.orders);
         try {
@@ -407,6 +443,10 @@ export const StoreProvider = ({ children }) => {
 
   const fetchNotifications = async () => {
     try {
+      if (isAdminMode) {
+        setNotifications([]);
+        return;
+      }
       const email = user.email ? user.email.trim().toLowerCase() : '';
       if (!email) {
         setNotifications([]);
@@ -437,10 +477,11 @@ export const StoreProvider = ({ children }) => {
   };
 
   useEffect(() => {
+    if (isAdminMode) return;
     fetchNotifications();
     const interval = setInterval(fetchNotifications, 8000);
     return () => clearInterval(interval);
-  }, [user.email]);
+  }, [user.email, isAdminMode]);
 
   const markNotificationRead = async (id) => {
     try {
@@ -468,6 +509,33 @@ export const StoreProvider = ({ children }) => {
   };
 
   const unreadNotificationCount = notifications.filter(n => !n.read).length;
+
+  const cancelCustomerOrder = async (orderId, cancellationReason) => {
+    // Ensure a customer token exists for legacy sessions before calling protected cancel route
+    if (!localStorage.getItem('brewly_customer_token') && !localStorage.getItem('brewly_admin_token') && user?.email) {
+      await fetchUserOrders(user.email);
+    }
+
+    const res = await api.cancelOrder(orderId, cancellationReason);
+    if (res.success && res.order) {
+      setUserOrdersHistory(prev => {
+        const updated = prev.map(o => (o.id === res.order.id ? res.order : o));
+        try {
+          localStorage.setItem('brewly_order_history', JSON.stringify(updated));
+        } catch (e) {
+          console.warn('Error updating order history cache', e);
+        }
+        return updated;
+      });
+      setTrackedOrder(prev => (prev && prev.id === res.order.id ? res.order : prev));
+      showToast(res.message || `Order #${res.order.id} cancelled.`);
+      fetchProducts();
+      fetchNotifications();
+    } else {
+      showToast(res.message || res.error || 'Could not cancel order.');
+    }
+    return res;
+  };
 
   return (
     <StoreContext.Provider value={{
@@ -503,6 +571,9 @@ export const StoreProvider = ({ children }) => {
       toggleAdminRole,
       role,
       setRole,
+      isAdminMode,
+      adminActiveTab,
+      setAdminActiveTab,
       user,
       setUser,
       setCustomerAccount,
@@ -544,7 +615,8 @@ export const StoreProvider = ({ children }) => {
       fetchNotifications,
       markNotificationRead,
       markAllNotificationsRead,
-      unreadNotificationCount
+      unreadNotificationCount,
+      cancelCustomerOrder
     }}>
       {children}
     </StoreContext.Provider>

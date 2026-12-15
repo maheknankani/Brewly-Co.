@@ -25,9 +25,14 @@ import { CustomCursor } from './components/CustomCursor';
 import { BackgroundEffect } from './components/BackgroundEffect';
 
 const AppContent = () => {
-  const { currentPage, toastMessage } = useStore();
+  const { currentPage, toastMessage, isAdminMode } = useStore();
 
   const renderPage = () => {
+    // Enforce strict role separation: authenticated admins stay inside the Admin Dashboard
+    if (isAdminMode) {
+      return <AdminDashboard />;
+    }
+
     switch (currentPage) {
       case 'home':
         return <Home />;
@@ -68,17 +73,21 @@ const AppContent = () => {
         </main>
       </div>
 
-      <Footer />
+      {/* Customer-only Footer & Global Slide-overs / Modals */}
+      {!isAdminMode && (
+        <>
+          <Footer />
+          <CartDrawer />
+          <WishlistDrawer />
+          <ProductDetailModal />
+          <OrderTrackerModal />
+          <OrderHistoryModal />
+          <LiveChatWidget />
+          <RewardsModal />
+        </>
+      )}
 
-      {/* Global Slide-overs & Modals */}
       <Sidebar />
-      <CartDrawer />
-      <WishlistDrawer />
-      <ProductDetailModal />
-      <OrderTrackerModal />
-      <OrderHistoryModal />
-      <LiveChatWidget />
-      <RewardsModal />
       <AdminLoginModal />
 
       {/* Toast Notification */}

@@ -155,10 +155,24 @@ export const TrackLivePage = () => {
             </div>
           </div>
 
-          <div className="bg-forest-700 text-cream-100 px-4 py-2 rounded-full text-xs font-bold font-mono tracking-wider shadow">
+          <div className={`px-4 py-2 rounded-full text-xs font-bold font-mono tracking-wider shadow ${
+            orderStatus === 'Cancelled' ? 'bg-red-600 text-white' : 'bg-forest-700 text-cream-100'
+          }`}>
             Status: {orderStatus}
           </div>
         </div>
+
+        {orderStatus === 'Cancelled' && (
+          <div className="bg-red-50 border border-red-200 rounded-2xl p-4 text-xs text-red-900 space-y-1">
+            <div className="font-bold text-sm">This order has been cancelled.</div>
+            {activeOrder.cancellationReason && <div>Reason: <strong>{activeOrder.cancellationReason}</strong></div>}
+            {activeOrder.cancelledAt && (
+              <div className="font-mono text-[11px] text-red-700">
+                Cancelled at: {new Date(activeOrder.cancelledAt).toLocaleString()}
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Timeline Steps */}
         <div className="space-y-6">

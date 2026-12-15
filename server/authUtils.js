@@ -46,6 +46,21 @@ function generateAdminToken(adminData) {
 }
 
 /**
+ * Generates a signed JWT for an authenticated customer session.
+ */
+function generateCustomerToken(email, name) {
+  const cleanEmail = String(email || '').trim().toLowerCase();
+  const payload = {
+    id: 'cust-' + cleanEmail,
+    email: cleanEmail,
+    name: name || cleanEmail.split('@')[0] || 'Valued Customer',
+    role: 'customer'
+  };
+
+  return jwt.sign(payload, SECRET, { expiresIn: '7d' });
+}
+
+/**
  * Verifies a JWT token string.
  */
 function verifyAdminToken(token) {
@@ -63,6 +78,7 @@ module.exports = {
   hashPasswordSync,
   verifyPassword,
   generateAdminToken,
+  generateCustomerToken,
   verifyAdminToken,
   SECRET
 };

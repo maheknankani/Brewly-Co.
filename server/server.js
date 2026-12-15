@@ -14,14 +14,16 @@ const {
   Notification,
   FreeDeliverySub
 } = require('./db');
-const { hasSmtpConfig, sendOrderConfirmationEmail, sendStatusUpdateEmail } = require('./mailer');
+const { hasSmtpConfig, sendOrderConfirmationEmail, sendStatusUpdateEmail, sendOrderCancellationEmail } = require('./mailer');
 const {
   hashPassword,
   verifyPassword,
   generateAdminToken,
+  generateCustomerToken,
   verifyAdminToken
 } = require('./authUtils');
 const { protect, adminOnly } = require('./middleware/authMiddleware');
+const { calculateMonthlyReportMetrics, buildMonthlyRevenuePdfBuffer } = require('./reportGenerator');
 
 // Initialize Stripe Payment Gateway with API Key
 
@@ -54,33 +56,74 @@ app.get('/api/health', (req, res) => {
   });
 });
 
-// Aggregate quantities per product and decrement stock in parallel without racing duplicate SKUs
-const decrementStockForItems = async (items) => {
+const CANCELLABLE_ORDER_STATUSES = ['Processing', 'Roasted'];
+
+const escapeRegex = (val) => String(val || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Aggregate quantities per product and decrement (-1) or restore (+1) stock safely
+const adjustStockForItems = async (items, direction = -1, session = null) => {
   if (!Array.isArray(items) || items.length === 0) return;
 
-  const qtyByProduct = new Map();
+  const qtyByKey = new Map();
   for (const item of items) {
     const pId = item.productId || item.id;
+    const pName = item.productName || item.name;
     const qty = Number(item.quantity) || 1;
-    if (pId) {
-      qtyByProduct.set(String(pId), (qtyByProduct.get(String(pId)) || 0) + qty);
+    const key = pId ? `id:${String(pId)}` : pName ? `name:${String(pName)}` : null;
+    if (key) {
+      const existing = qtyByKey.get(key) || { pId: pId ? String(pId) : null, pName: pName ? String(pName) : null, qty: 0 };
+      existing.qty += qty;
+      qtyByKey.set(key, existing);
     }
   }
 
   await Promise.all(
-    Array.from(qtyByProduct.entries()).map(async ([pId, qty]) => {
-      const product = await Product.findOne({
-        $or: [
-          { id: pId },
-          { _id: mongoose.Types.ObjectId.isValid(pId) ? pId : null }
-        ]
-      });
+    Array.from(qtyByKey.values()).map(async ({ pId, pName, qty }) => {
+      const query = pId
+        ? { $or: [{ id: pId }, { _id: mongoose.Types.ObjectId.isValid(pId) ? pId : null }] }
+        : { name: pName };
+
+      const product = session ? await Product.findOne(query).session(session) : await Product.findOne(query);
       if (product && typeof product.stock === 'number') {
-        product.stock = Math.max(0, product.stock - qty);
-        await product.save();
+        product.stock = Math.max(0, product.stock + direction * qty);
+        await product.save(session ? { session } : undefined);
       }
     })
   );
+};
+
+// Backwards-compatible wrapper for existing checkout flows
+const decrementStockForItems = (items, session = null) => adjustStockForItems(items, -1, session);
+
+// Use MongoDB ACID transactions on replica sets (Atlas), with safe fallback on standalone servers
+const runOptionalTransaction = async (workFn) => {
+  if (typeof mongoose.startSession !== 'function' || mongoose.connection.readyState !== 1) {
+    return workFn(null);
+  }
+  let session;
+  try {
+    session = await mongoose.startSession();
+    let result;
+    await session.withTransaction(async () => {
+      result = await workFn(session);
+    });
+    return result;
+  } catch (err) {
+    const msg = String(err?.message || '');
+    const isUnsupportedTx =
+      err?.code === 20 ||
+      msg.includes('Transaction numbers are only allowed on a replica set') ||
+      msg.includes('sessions are not supported') ||
+      msg.includes('not a replica set');
+    if (isUnsupportedTx) {
+      return workFn(null);
+    }
+    throw err;
+  } finally {
+    if (session) {
+      await session.endSession().catch(() => {});
+    }
+  }
 };
 
 // Dispatch order confirmation email asynchronously without blocking checkout responses
@@ -153,7 +196,7 @@ app.post('/api/admin/login', async (req, res) => {
 });
 
 // Verify active admin session token
-app.get('/api/admin/me', protect, (req, res) => {
+app.get('/api/admin/me', protect, adminOnly, (req, res) => {
   res.json({
     success: true,
     admin: req.user
@@ -310,10 +353,11 @@ app.get('/api/my-orders', async (req, res) => {
     }
     const cleanEmail = email.trim().toLowerCase();
     const orders = await Order.find({
-      customerEmail: new RegExp(`^${cleanEmail}$`, 'i')
+      customerEmail: new RegExp(`^${escapeRegex(cleanEmail)}$`, 'i')
     }).sort({ createdAt: -1 });
 
-    res.json({ success: true, orders });
+    const customerToken = generateCustomerToken(cleanEmail, orders[0]?.customerName);
+    res.json({ success: true, orders, customerToken });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
   }
@@ -344,6 +388,9 @@ app.get('/api/orders/:id', async (req, res) => {
       id: order.id,
       date: order.date,
       status: order.status,
+      cancellationReason: order.cancellationReason,
+      cancelledAt: order.cancelledAt,
+      refundStatus: order.refundStatus,
       trackingNumber: order.trackingNumber || `TRK-${order.id}`,
       carrier: order.carrier || 'Express Dispatch',
       estimatedDelivery: order.estimatedDelivery || 'In 2-3 business days',
@@ -372,10 +419,12 @@ app.get('/api/orders/:id', async (req, res) => {
 app.post('/api/orders', async (req, res) => {
   try {
     const orderId = 'BRW-' + Math.floor(1000 + Math.random() * 9000);
+    const isCodOrder = /cash|cod/i.test(String(req.body?.paymentMethod || ''));
     const newOrder = new Order({
       id: orderId,
       date: new Date(),
       status: 'Processing',
+      paymentStatus: req.body?.paymentStatus || (isCodOrder ? 'Unpaid' : 'Paid'),
       trackingSteps: [
         { step: 'Order Placed', date: 'Just now', completed: true },
         { step: 'Small-Batch Roasted', date: 'Estimated tomorrow', completed: false },
@@ -417,10 +466,226 @@ app.post('/api/orders', async (req, res) => {
     await Promise.all(postOrderOps);
 
     const emailQueued = queueOrderConfirmationEmail(newOrder);
+    const customerToken = newOrder.customerEmail
+      ? generateCustomerToken(newOrder.customerEmail, newOrder.customerName)
+      : null;
 
-    res.status(201).json({ success: true, order: newOrder, emailQueued, emailSent: false });
+    res.status(201).json({ success: true, order: newOrder, emailQueued, emailSent: false, customerToken });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Secure Customer / Admin Order Cancellation with Atomic Updates, Stock Restore & Stripe Refunds
+app.patch('/api/orders/:id/cancel', protect, async (req, res) => {
+  try {
+    const rawId = String(req.params.id || '').trim().replace(/^order\s*/i, '').replace(/^#/, '').trim();
+    const reason = String(req.body?.cancellationReason || req.body?.reason || '').trim();
+
+    if (!rawId) {
+      return res.status(400).json({ success: false, message: 'Order ID is required' });
+    }
+    if (!reason || reason.length < 3) {
+      return res.status(400).json({ success: false, message: 'Please provide a valid cancellation reason (at least 3 characters).' });
+    }
+
+    const order = await Order.findOne({ id: new RegExp(`^${escapeRegex(rawId)}$`, 'i') });
+    if (!order) {
+      return res.status(404).json({ success: false, message: 'Order not found' });
+    }
+
+    // Verify ownership (or Admin override)
+    const isAdmin = req.user && (req.user.role === 'admin' || req.user.role === 'Super Admin');
+    const requesterEmail = String(req.user?.email || '').trim().toLowerCase();
+    const orderEmail = String(order.customerEmail || '').trim().toLowerCase();
+    const isOwner = Boolean(requesterEmail && orderEmail && requesterEmail === orderEmail);
+
+    if (!isAdmin && !isOwner) {
+      return res.status(403).json({
+        success: false,
+        message: 'Unauthorized: you can only cancel orders placed with your own account.'
+      });
+    }
+
+    // Prevent duplicate cancellations and disallow cancelling shipped/delivered orders
+    if (order.status === 'Cancelled') {
+      return res.status(409).json({
+        success: false,
+        message: 'This order has already been cancelled.',
+        order
+      });
+    }
+
+    if (!CANCELLABLE_ORDER_STATUSES.includes(order.status)) {
+      return res.status(400).json({
+        success: false,
+        message: `Order #${order.id} cannot be cancelled because it is already "${order.status}".`
+      });
+    }
+
+    // Handle Stripe refund BEFORE committing Cancelled state so failed refunds never leave order cancelled without refund
+    const isPaidStripeOrder = Boolean(order.stripePaymentId) && order.paymentStatus === 'Paid';
+    let refundUpdate = { refundStatus: 'None' };
+
+    if (isPaidStripeOrder) {
+      if (order.refundId || order.refundStatus === 'Refunded') {
+        return res.status(409).json({
+          success: false,
+          message: 'Refund has already been processed for this order.'
+        });
+      }
+
+      if (order.stripePaymentId.startsWith('sim_') && process.env.NODE_ENV !== 'production') {
+        refundUpdate = {
+          paymentStatus: 'Refunded',
+          refundStatus: 'Refunded',
+          refundId: `re_sim_${Date.now()}`,
+          refundAmount: Number(order.total) || 0,
+          refundedAt: new Date()
+        };
+      } else {
+        if (!stripe) {
+          return res.status(502).json({
+            success: false,
+            message: 'Stripe payment gateway is unavailable to process your refund. Please contact support.'
+          });
+        }
+
+        let paymentIntentId = order.stripePaymentIntentId;
+        if (!paymentIntentId && order.stripePaymentId.startsWith('cs_')) {
+          const session = await stripe.checkout.sessions.retrieve(order.stripePaymentId);
+          paymentIntentId = typeof session.payment_intent === 'string'
+            ? session.payment_intent
+            : session.payment_intent?.id;
+        }
+
+        if (!paymentIntentId) {
+          return res.status(502).json({
+            success: false,
+            message: 'Unable to locate Stripe payment transaction for refund.'
+          });
+        }
+
+        const refund = await stripe.refunds.create(
+          {
+            payment_intent: paymentIntentId,
+            reason: 'requested_by_customer',
+            metadata: { orderId: order.id, cancellationReason: reason.slice(0, 200) }
+          },
+          { idempotencyKey: `refund-${order.id}` }
+        );
+
+        if (refund.status === 'failed' || refund.status === 'canceled') {
+          return res.status(502).json({
+            success: false,
+            message: `Stripe refund could not be completed (${refund.status}). Order remains active.`
+          });
+        }
+
+        const isConfirmedRefund = refund.status === 'succeeded';
+        refundUpdate = {
+          stripePaymentIntentId: paymentIntentId,
+          paymentStatus: isConfirmedRefund ? 'Refunded' : order.paymentStatus,
+          refundStatus: isConfirmedRefund ? 'Refunded' : 'Pending',
+          refundId: refund.id,
+          refundAmount: typeof refund.amount === 'number' ? refund.amount / 100 : (Number(order.total) || 0),
+          refundedAt: isConfirmedRefund ? new Date() : undefined
+        };
+      }
+    }
+
+    const cancelledAt = new Date();
+    const formattedCancelTime = cancelledAt.toLocaleString('en-US', {
+      month: 'short',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit'
+    });
+    const updatedSteps = Array.isArray(order.trackingSteps) ? [...order.trackingSteps] : [];
+    if (!updatedSteps.some(s => s.step === 'Order Cancelled')) {
+      updatedSteps.push({ step: 'Order Cancelled', date: formattedCancelTime, completed: true });
+    }
+
+    // Atomic conditional update (+ MongoDB transaction when supported) prevents duplicate cancellation & stock double-restore
+    const updatedOrder = await runOptionalTransaction(async (session) => {
+      const atomicOrder = await Order.findOneAndUpdate(
+        {
+          id: order.id,
+          status: { $in: CANCELLABLE_ORDER_STATUSES },
+          inventoryRestored: { $ne: true }
+        },
+        {
+          $set: {
+            status: 'Cancelled',
+            cancellationReason: reason,
+            cancelledAt,
+            cancelledBy: isAdmin && !isOwner ? 'admin' : 'customer',
+            inventoryRestored: true,
+            trackingSteps: updatedSteps,
+            ...refundUpdate
+          }
+        },
+        { new: true, ...(session ? { session } : {}) }
+      );
+
+      if (!atomicOrder) {
+        return null;
+      }
+
+      await adjustStockForItems(atomicOrder.items, 1, session);
+      return atomicOrder;
+    });
+
+    if (!updatedOrder) {
+      return res.status(409).json({
+        success: false,
+        message: 'Order has already been cancelled or is no longer eligible for cancellation.'
+      });
+    }
+
+    // Save in-app cancellation notification
+    if (updatedOrder.customerEmail) {
+      const refundSuffix = updatedOrder.refundStatus === 'Refunded'
+        ? ' Your Stripe refund has been processed.'
+        : updatedOrder.refundStatus === 'Pending'
+        ? ' Your Stripe refund has been initiated.'
+        : '';
+      const notifDoc = new Notification({
+        id: 'notif-' + Date.now() + '-' + Math.random().toString(36).substring(2, 6),
+        orderId: updatedOrder.id,
+        customerEmail: updatedOrder.customerEmail.toLowerCase(),
+        customerPhone: updatedOrder.customerPhone || '',
+        title: 'Order Cancelled',
+        message: `Order #${updatedOrder.id} was cancelled (${reason}).${refundSuffix}`,
+        status: 'Cancelled',
+        read: false,
+        createdAt: cancelledAt
+      });
+      await notifDoc.save().catch(e => console.warn('Cancellation notification save note:', e.message));
+    }
+
+    const emailQueued = hasSmtpConfig() && Boolean(updatedOrder.customerEmail);
+    if (emailQueued) {
+      setImmediate(() => {
+        sendOrderCancellationEmail(updatedOrder).catch(err => {
+          console.error(`❌ Failed to dispatch cancellation email for #${updatedOrder.id}:`, err.message);
+        });
+      });
+    }
+
+    res.json({
+      success: true,
+      message: updatedOrder.refundStatus === 'Refunded'
+        ? `Order #${updatedOrder.id} cancelled and Stripe refund issued.`
+        : updatedOrder.refundStatus === 'Pending'
+        ? `Order #${updatedOrder.id} cancelled and Stripe refund initiated.`
+        : `Order #${updatedOrder.id} cancelled successfully.`,
+      order: updatedOrder,
+      emailQueued
+    });
+  } catch (err) {
+    console.error('Error cancelling order:', err);
+    res.status(500).json({ success: false, message: err.message || 'Failed to cancel order', error: err.message });
   }
 });
 
@@ -441,8 +706,18 @@ app.patch('/api/orders/:id/status', protect, adminOnly, async (req, res) => {
     const order = await Order.findOne({ id: req.params.id });
     if (!order) return res.status(404).json({ success: false, message: 'Order not found' });
 
+    if (order.status === 'Cancelled') {
+      return res.status(400).json({
+        success: false,
+        message: 'Cancelled orders cannot be moved back into fulfillment.'
+      });
+    }
+
     const oldStatus = order.status;
     order.status = status;
+    if (status === 'Delivered' && (!order.paymentStatus || order.paymentStatus === 'Unpaid') && !order.stripePaymentId) {
+      order.paymentStatus = 'Paid';
+    }
     const statuses = ['Processing', 'Roasted', 'Shipped', 'Out for Delivery', 'Delivered'];
     const statusIdx = statuses.indexOf(status);
     if (statusIdx !== -1) {
@@ -1236,13 +1511,17 @@ app.get('/api/analytics', protect, adminOnly, async (req, res) => {
     const allReviews = await Review.find({});
     const allProducts = await Product.find({});
 
+    // Exclude cancelled orders from sales, revenue, fulfillment, and product sales metrics
+    const activeOrders = allOrders.filter(o => o.status !== 'Cancelled');
+    const cancelledOrdersCount = allOrders.length - activeOrders.length;
+
     // 1. Total Orders & Fulfillment Rate
-    const totalOrders = allOrders.length;
-    const fulfilledOrders = allOrders.filter(o => o.status === 'Delivered' || o.status === 'Shipped').length;
+    const totalOrders = activeOrders.length;
+    const fulfilledOrders = activeOrders.filter(o => o.status === 'Delivered' || o.status === 'Shipped').length;
     const fulfillmentRate = totalOrders > 0 ? parseFloat(((fulfilledOrders / totalOrders) * 100).toFixed(1)) : 0;
 
-    // 2. Total Revenue from actual paid orders & paid subscriptions
-    const orderRevenue = allOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
+    // 2. Total Revenue from actual non-cancelled orders & paid subscriptions
+    const orderRevenue = activeOrders.reduce((sum, o) => sum + (Number(o.total) || 0), 0);
     const fdSubRevenue = allFreeDeliverySubs.reduce((sum, s) => sum + (Number(s.amountPaid) || 0), 0);
     const totalRevenue = orderRevenue + fdSubRevenue;
 
@@ -1263,7 +1542,7 @@ app.get('/api/analytics', protect, adminOnly, async (req, res) => {
     const totalStock = allProducts.reduce((sum, p) => sum + (Number(p.stock) || 0), 0);
     const lowStockCount = allProducts.filter(p => (Number(p.stock) || 0) < 30).length;
 
-    // 6. Monthly Revenue Growth (Calculated dynamically for recent 6 months)
+    // 6. Monthly Revenue Growth (Calculated dynamically for recent 6 months, excluding cancelled)
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const now = new Date();
     const monthlyRevenue = [];
@@ -1274,7 +1553,7 @@ app.get('/api/analytics', protect, adminOnly, async (req, res) => {
       const yr = d.getFullYear();
       const monthLabel = `${monthNames[mIdx]} ${yr !== now.getFullYear() ? "'" + String(yr).slice(-2) : ''}`.trim();
 
-      const mOrders = allOrders.filter(o => {
+      const mOrders = activeOrders.filter(o => {
         const orderDate = new Date(o.createdAt || o.date);
         return orderDate.getMonth() === mIdx && orderDate.getFullYear() === yr;
       });
@@ -1294,9 +1573,9 @@ app.get('/api/analytics', protect, adminOnly, async (req, res) => {
       });
     }
 
-    // 7. Popular Roast Sales (Bags Sold) calculated from real Order.items
+    // 7. Popular Roast Sales (Bags Sold) calculated from non-cancelled Order.items
     const salesMap = {};
-    allOrders.forEach(ord => {
+    activeOrders.forEach(ord => {
       if (Array.isArray(ord.items)) {
         ord.items.forEach(it => {
           const name = it.productName || it.name || 'Unknown Coffee';
@@ -1324,6 +1603,7 @@ app.get('/api/analytics', protect, adminOnly, async (req, res) => {
       analytics: {
         totalRevenue: parseFloat(totalRevenue.toFixed(2)),
         totalOrders,
+        cancelledOrdersCount,
         fulfillmentRate,
         activeSubscribers,
         activeCoffeeSubs,
@@ -1338,6 +1618,46 @@ app.get('/api/analytics', protect, adminOnly, async (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Admin Only: Download single-calendar-month PDF Revenue Report
+app.get('/api/analytics/monthly-report', protect, adminOnly, async (req, res) => {
+  try {
+    if (req.query.startDate || req.query.endDate || req.query.range || req.query.period) {
+      return res.status(400).json({
+        success: false,
+        message: 'Only single calendar month reports (month & year) are supported.'
+      });
+    }
+
+    const year = parseInt(req.query.year, 10);
+    const month = parseInt(req.query.month, 10);
+
+    if (!Number.isInteger(year) || year < 2020 || year > 2100 || !Number.isInteger(month) || month < 1 || month > 12) {
+      return res.status(400).json({
+        success: false,
+        message: 'Valid calendar month (1-12) and year (2020-2100) are required.'
+      });
+    }
+
+    const [orders, freeDeliverySubs] = await Promise.all([
+      Order.find({}),
+      FreeDeliverySub.find({ paymentStatus: 'Paid' })
+    ]);
+
+    const report = calculateMonthlyReportMetrics({ orders, freeDeliverySubs, year, month });
+    const adminIdentity = req.user?.email || req.user?.username || 'Head Roaster Admin';
+    const pdfBuffer = await buildMonthlyRevenuePdfBuffer(report, adminIdentity);
+
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="${report.filename}"`);
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
+    res.setHeader('Content-Length', pdfBuffer.length);
+    res.send(pdfBuffer);
+  } catch (err) {
+    console.error('Error generating monthly revenue report PDF:', err);
+    res.status(500).json({ success: false, message: 'Failed to generate monthly revenue report.', error: err.message });
   }
 });
 
@@ -1434,7 +1754,8 @@ app.post('/api/create-checkout-session', async (req, res) => {
         shippingAddress: typeof shippingAddress === 'object' ? JSON.stringify(shippingAddress) : (shippingAddress || ''),
         discountCode: discountCode || '',
         discountAmount: String(discountAmount || 0),
-        shipping: String(shipping || 0)
+        shipping: String(shipping || 0),
+        itemIds: (items || []).map(i => i.productId || i.id || '').filter(Boolean).join(',').slice(0, 450)
       },
       success_url: `${req.headers.origin || 'http://localhost:5173'}?checkout_status=success&session_id={CHECKOUT_SESSION_ID}`,
       cancel_url: `${req.headers.origin || 'http://localhost:5173'}?checkout_status=cancel`
@@ -1460,18 +1781,23 @@ app.post('/api/verify-checkout-session', async (req, res) => {
     if (existingOrder) {
       const emailSent = Boolean(existingOrder.confirmationEmailSent);
       const emailQueued = !emailSent ? queueOrderConfirmationEmail(existingOrder) : false;
+      const customerToken = existingOrder.customerEmail
+        ? generateCustomerToken(existingOrder.customerEmail, existingOrder.customerName)
+        : null;
 
       return res.json({
         success: true,
         order: existingOrder,
         emailSent,
         emailQueued,
+        customerToken,
         message: 'Order already verified and confirmed'
       });
     }
 
     let session = null;
     let paymentConfirmed = false;
+    let paymentIntentId = null;
     let customerDetails = {};
     let metadata = {};
     let lineItems = [];
@@ -1483,11 +1809,16 @@ app.post('/api/verify-checkout-session', async (req, res) => {
           expand: ['line_items']
         });
         paymentConfirmed = session.payment_status === 'paid';
+        paymentIntentId = typeof session.payment_intent === 'string'
+          ? session.payment_intent
+          : (session.payment_intent?.id || null);
         customerDetails = session.customer_details || {};
         metadata = session.metadata || {};
         amountTotal = (session.amount_total || 0) / 100;
+        const metaItemIds = String(metadata.itemIds || '').split(',').filter(Boolean);
         if (session.line_items && session.line_items.data) {
-          lineItems = session.line_items.data.map(item => ({
+          lineItems = session.line_items.data.map((item, idx) => ({
+            productId: metaItemIds[idx] || undefined,
             productName: item.description || item.price?.product?.name || 'Brewly Specialty Coffee',
             quantity: item.quantity || 1,
             price: (item.amount_total || 2000) / 100 / (item.quantity || 1),
@@ -1549,6 +1880,7 @@ app.post('/api/verify-checkout-session', async (req, res) => {
       paymentStatus: 'Paid',
       paymentMethod: 'Stripe Official Hosted Checkout',
       stripePaymentId: sessionId,
+      stripePaymentIntentId: paymentIntentId,
       customerName: name,
       customerEmail: email.toLowerCase(),
       customerPhone: phone,
@@ -1602,12 +1934,16 @@ app.post('/api/verify-checkout-session', async (req, res) => {
 
     // 5. Dispatch confirmation email asynchronously (same fast path as COD)
     const emailQueued = queueOrderConfirmationEmail(newOrder);
+    const customerToken = newOrder.customerEmail
+      ? generateCustomerToken(newOrder.customerEmail, newOrder.customerName)
+      : null;
 
     res.json({
       success: true,
       message: 'Stripe payment verified successfully! Order created.',
       emailSent: false,
       emailQueued,
+      customerToken,
       order: newOrder
     });
   } catch (err) {

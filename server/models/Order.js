@@ -8,7 +8,13 @@ const OrderSchema = new mongoose.Schema({
   paymentMethod: { type: String },
   paymentStatus: { type: String },
   stripePaymentId: { type: String, index: true },
+  stripePaymentIntentId: { type: String },
   stripeGatewayStatus: { type: String },
+  refundStatus: { type: String, default: 'None' },
+  refundId: { type: String },
+  refundAmount: { type: Number },
+  refundedAt: { type: Date },
+  refundError: { type: String },
   discountCode: { type: String },
   date: { type: Date, default: Date.now },
   items: [
@@ -26,6 +32,10 @@ const OrderSchema = new mongoose.Schema({
   shipping: { type: Number },
   total: { type: Number },
   status: { type: String, default: 'Processing' },
+  cancellationReason: { type: String },
+  cancelledAt: { type: Date },
+  cancelledBy: { type: String },
+  inventoryRestored: { type: Boolean, default: false },
   confirmationEmailSent: { type: Boolean, default: false },
   trackingSteps: [
     {

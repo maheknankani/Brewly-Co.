@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useStore } from '../context/StoreContext';
+import { CancelOrderModal } from '../components/CancelOrderModal';
 import {
   Clock,
   Truck,
@@ -16,7 +17,8 @@ import {
   RefreshCw,
   Search,
   CheckCircle2,
-  Package
+  Package,
+  XCircle
 } from 'lucide-react';
 
 export const OrderHistoryPage = () => {
@@ -30,12 +32,14 @@ export const OrderHistoryPage = () => {
     notifications,
     markNotificationRead,
     markAllNotificationsRead,
+    cancelCustomerOrder,
     showToast
   } = useStore();
 
   const [inputEmail, setInputEmail] = useState(user?.email || '');
   const [isEditingEmail, setIsEditingEmail] = useState(!user?.email);
   const [isSearching, setIsSearching] = useState(false);
+  const [orderToCancel, setOrderToCancel] = useState(null);
 
   useEffect(() => {
     if (user?.email) {
@@ -196,6 +200,7 @@ export const OrderHistoryPage = () => {
                       notif.status === 'Shipped' ? 'bg-indigo-100 text-indigo-800' :
                       notif.status === 'Out for Delivery' ? 'bg-amber-100 text-amber-900' :
                       notif.status === 'Delivered' ? 'bg-emerald-100 text-emerald-800' :
+                      notif.status === 'Cancelled' ? 'bg-red-100 text-red-800' :
                       'bg-cream-200 text-forest-800'
                     }`}>
                       {notif.status}
@@ -296,8 +301,12 @@ export const OrderHistoryPage = () => {
                     </h4>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <span className="bg-forest-700 text-cream-100 text-xs font-mono font-bold px-3.5 py-1.5 rounded-full shadow-sm">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className={`text-xs font-mono font-bold px-3.5 py-1.5 rounded-full shadow-sm ${
+                      ord.status === 'Cancelled'
+                        ? 'bg-red-600 text-white'
+                        : 'bg-forest-700 text-cream-100'
+                    }`}>
                       Status: {ord.status || 'Processing'}
                     </span>
                     <button
@@ -307,8 +316,39 @@ export const OrderHistoryPage = () => {
                       <Truck size={14} className="text-forest-700" />
                       <span>Track Live</span>
                     </button>
+                    {(ord.status === 'Processing' || ord.status === 'Roasted') && (
+                      <button
+                        onClick={() => setOrderToCancel(ord)}
+                        className="bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 px-3.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                      >
+                        <XCircle size={14} />
+                        <span>Cancel Order</span>
+                      </button>
+                    )}
                   </div>
                 </div>
+
+                {ord.status === 'Cancelled' && (
+                  <div className="bg-red-50 border border-red-200 rounded-2xl p-3.5 text-xs text-red-900 space-y-1">
+                    <div className="font-bold flex items-center justify-between gap-2">
+                      <span>Order Cancelled</span>
+                      {ord.cancelledAt && (
+                        <span className="font-mono text-[10px] text-red-700">
+                          {new Date(ord.cancelledAt).toLocaleString('en-US', { month: 'short', day: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}
+                        </span>
+                      )}
+                    </div>
+                    {ord.cancellationReason && (
+                      <div className="text-red-800">Reason: <strong>{ord.cancellationReason}</strong></div>
+                    )}
+                    {ord.refundStatus && ord.refundStatus !== 'None' && (
+                      <div className="font-mono text-[11px] text-indigo-800 pt-0.5">
+                        Refund Status: <strong>{ord.refundStatus}</strong>
+                        {ord.refundId ? ` (${ord.refundId})` : ''}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Items */}
                 {items.length > 0 && (
@@ -373,6 +413,11 @@ export const OrderHistoryPage = () => {
         </button>
       </div>
 
+      <CancelOrderModal
+        order={orderToCancel}
+        onClose={() => setOrderToCancel(null)}
+        onConfirmCancel={cancelCustomerOrder}
+      />
     </div>
   );
 };

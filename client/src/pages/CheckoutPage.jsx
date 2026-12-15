@@ -58,6 +58,11 @@ export const CheckoutPage = () => {
       api.verifyCheckoutSession({ sessionId })
         .then(res => {
           if (res.success && res.order) {
+            if (res.customerToken) {
+              try {
+                localStorage.setItem('brewly_customer_token', res.customerToken);
+              } catch (e) {}
+            }
             setCompletedOrder({ ...res.order, confirmationEmailSent: res.emailSent, emailQueued: res.emailQueued });
             setTrackedOrder(res.order);
             addOrderToHistory(res.order);
@@ -142,6 +147,11 @@ export const CheckoutPage = () => {
 
       const res = await api.createOrder(orderPayload);
       if (res.success) {
+        if (res.customerToken) {
+          try {
+            localStorage.setItem('brewly_customer_token', res.customerToken);
+          } catch (e) {}
+        }
         const confirmedOrder = {
           ...res.order,
           paymentMethod: res.order?.paymentMethod || 'Cash on Delivery (COD)',
