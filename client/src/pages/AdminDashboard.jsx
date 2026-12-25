@@ -613,92 +613,185 @@ export const AdminDashboard = () => {
                   <p className="text-xs text-espresso-900/60">Try adjusting search terms or clearing filter dropdowns.</p>
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-xs text-espresso-900">
-                    <thead className="bg-cream-300/80 uppercase font-mono text-[10px] text-espresso-900/70 border-b border-cream-300">
-                      <tr>
-                        <th className="p-4">Coffee Product</th>
-                        <th className="p-4">Origin & Farm</th>
-                        <th className="p-4">Roast & Category</th>
-                        <th className="p-4">Price</th>
-                        <th className="p-4">Rating & Reviews</th>
-                        <th className="p-4">Stock Status</th>
-                        <th className="p-4">Badge</th>
-                        <th className="p-4 text-right">Actions</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-cream-300">
-                      {filteredProducts.map(p => (
-                        <tr key={p.id} className="hover:bg-cream-100 transition-colors">
-                          <td className="p-4 flex items-center gap-3">
-                            <img src={p.bagImage} alt={p.name} className="w-12 h-14 object-cover rounded-lg shadow-sm border border-cream-300 shrink-0" />
-                            <div>
-                              <div className="font-serif font-bold text-sm text-espresso-900">{p.name}</div>
-                              <div className="text-[10px] text-espresso-900/60 font-mono">ID: {p.id}</div>
+                <>
+                  {/* MOBILE CARD VIEW (< md) */}
+                  <div className="md:hidden divide-y divide-cream-300">
+                    {filteredProducts.map(p => (
+                      <div key={p.id} className="p-4 space-y-3 hover:bg-cream-100/60 transition-colors">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <img
+                              src={p.bagImage}
+                              alt={p.name}
+                              className="w-14 h-16 object-cover rounded-xl shadow-sm border border-cream-300 shrink-0"
+                            />
+                            <div className="min-w-0 space-y-0.5">
+                              <h4 className="font-serif font-bold text-sm text-espresso-900 leading-snug truncate">
+                                {p.name}
+                              </h4>
+                              <p className="text-[10px] text-espresso-900/60 font-mono truncate">
+                                ID: {p.id}
+                              </p>
+                              <p className="text-[11px] font-semibold text-espresso-900/80 truncate">
+                                {p.origin} <span className="text-forest-700 font-normal">· {p.farm || p.region || 'Artisan Estate'}</span>
+                              </p>
                             </div>
-                          </td>
-                          <td className="p-4">
-                            <div className="font-semibold">{p.origin}</div>
-                            <div className="text-[10px] text-forest-700">{p.farm || p.region || 'Artisan Estate'}</div>
-                          </td>
-                          <td className="p-4">
-                            <span className="font-semibold text-espresso-900">{p.roastLevel}</span>
-                            <div className="text-[10px] text-espresso-900/60">{p.category || 'Single Origin'}</div>
-                          </td>
-                          <td className="p-4">
-                            <div className="font-serif font-bold text-base text-espresso-900">${p.price.toFixed(2)}</div>
-                            {p.discountPrice && (
-                              <div className="text-[10px] text-amberGold-600 font-bold">Sale: ${p.discountPrice.toFixed(2)}</div>
-                            )}
-                          </td>
-                          <td className="p-4">
-                            <div className="flex items-center gap-1 font-bold text-espresso-900">
-                              <Star size={13} className="fill-amberGold-500 text-amberGold-500" />
-                              <span>{p.rating !== undefined ? p.rating : 4.8}</span>
-                            </div>
-                            <div className="text-[10px] text-espresso-900/60 font-mono">({p.reviewCount || 0} reviews)</div>
-                          </td>
-                          <td className="p-4">
-                            {p.stock === 0 ? (
-                              <span className="px-2.5 py-1 rounded-full font-mono text-[10px] font-bold bg-red-100 text-red-800 border border-red-300">
-                                Out of Stock
-                              </span>
-                            ) : p.stock < 30 ? (
-                              <span className="px-2.5 py-1 rounded-full font-mono text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300">
-                                Low Stock ({p.stock})
-                              </span>
-                            ) : (
-                              <span className="px-2.5 py-1 rounded-full font-mono text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                                In Stock ({p.stock})
-                              </span>
-                            )}
-                          </td>
-                          <td className="p-4">
-                            <span className="bg-cream-300 text-espresso-900 px-2 py-0.5 rounded text-[10px] font-semibold">
-                              {p.badge || 'Standard'}
-                            </span>
-                          </td>
-                          <td className="p-4 text-right space-x-1">
+                          </div>
+
+                          <div className="flex items-center gap-1 shrink-0">
                             <button
                               onClick={() => handleOpenEditModal(p)}
-                              className="p-2 text-forest-700 hover:text-forest-900 hover:bg-cream-200 rounded-lg transition-colors"
+                              className="p-2 text-forest-700 hover:text-forest-900 bg-cream-100 border border-cream-300 rounded-lg transition-colors"
                               title="Edit Coffee Product"
                             >
-                              <Edit size={16} />
+                              <Edit size={15} />
                             </button>
                             <button
                               onClick={() => setDeletingProduct(p)}
-                              className="p-2 text-red-600 hover:text-red-800 hover:bg-red-50 rounded-lg transition-colors"
+                              className="p-2 text-red-600 hover:text-red-800 bg-cream-100 border border-cream-300 rounded-lg transition-colors"
                               title="Delete Coffee Product"
                             >
-                              <Trash2 size={16} />
+                              <Trash2 size={15} />
                             </button>
-                          </td>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1">
+                          <div>
+                            <span className="font-semibold text-espresso-900">{p.roastLevel}</span>
+                            <span className="text-espresso-900/60"> · {p.category || 'Single Origin'}</span>
+                          </div>
+                          <span className="bg-cream-300 text-espresso-900 px-2.5 py-0.5 rounded-md text-[10px] font-semibold whitespace-nowrap">
+                            {p.badge || 'Standard'}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2 pt-2 border-t border-cream-300/70">
+                          <div className="flex items-baseline gap-2">
+                            <span className="font-serif font-bold text-base text-espresso-900">
+                              ${p.price.toFixed(2)}
+                            </span>
+                            {p.discountPrice && (
+                              <span className="text-[10px] text-amberGold-600 font-bold whitespace-nowrap">
+                                Sale: ${p.discountPrice.toFixed(2)}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-1 text-[11px] font-bold text-espresso-900 whitespace-nowrap">
+                            <Star size={12} className="fill-amberGold-500 text-amberGold-500 shrink-0" />
+                            <span>{p.rating !== undefined ? p.rating : 4.8}</span>
+                            <span className="text-[10px] text-espresso-900/60 font-mono font-normal">
+                              ({p.reviewCount || 0})
+                            </span>
+                          </div>
+
+                          {p.stock === 0 ? (
+                            <span className="px-2.5 py-1 rounded-full font-mono text-[10px] font-bold bg-red-100 text-red-800 border border-red-300 whitespace-nowrap shrink-0">
+                              Out of Stock
+                            </span>
+                          ) : p.stock < 30 ? (
+                            <span className="px-2.5 py-1 rounded-full font-mono text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 whitespace-nowrap shrink-0">
+                              Low Stock ({p.stock})
+                            </span>
+                          ) : (
+                            <span className="px-2.5 py-1 rounded-full font-mono text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 whitespace-nowrap shrink-0">
+                              In Stock ({p.stock})
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* DESKTOP TABLE VIEW (md+) */}
+                  <div className="hidden md:block overflow-x-auto">
+                    <table className="w-full text-left text-xs text-espresso-900">
+                      <thead className="bg-cream-300/80 uppercase font-mono text-[10px] text-espresso-900/70 border-b border-cream-300">
+                        <tr>
+                          <th className="p-4">Coffee Product</th>
+                          <th className="p-4">Origin & Farm</th>
+                          <th className="p-4">Roast & Category</th>
+                          <th className="p-4">Price</th>
+                          <th className="p-4">Rating & Reviews</th>
+                          <th className="p-4">Stock Status</th>
+                          <th className="p-4">Badge</th>
+                          <th className="p-4 text-right">Actions</th>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
+                      </thead>
+                      <tbody className="divide-y divide-cream-300">
+                        {filteredProducts.map(p => (
+                          <tr key={p.id} className="hover:bg-cream-100 transition-colors">
+                            <td className="p-4 flex items-center gap-3">
+                              <img src={p.bagImage} alt={p.name} className="w-12 h-14 object-cover rounded-lg shadow-sm border border-cream-300 shrink-0" />
+                              <div>
+                                <div className="font-serif font-bold text-sm text-espresso-900">{p.name}</div>
+                                <div className="text-[10px] text-espresso-900/60 font-mono">ID: {p.id}</div>
+                              </div>
+                            </td>
+                            <td className="p-4">
+                              <div className="font-semibold">{p.origin}</div>
+                              <div className="text-[10px] text-forest-700">{p.farm || p.region || 'Artisan Estate'}</div>
+                            </td>
+                            <td className="p-4">
+                              <span className="font-semibold text-espresso-900">{p.roastLevel}</span>
+                              <div className="text-[10px] text-espresso-900/60">{p.category || 'Single Origin'}</div>
+                            </td>
+                            <td className="p-4">
+                              <div className="font-serif font-bold text-base text-espresso-900">${p.price.toFixed(2)}</div>
+                              {p.discountPrice && (
+                                <div className="text-[10px] text-amberGold-600 font-bold">Sale: ${p.discountPrice.toFixed(2)}</div>
+                              )}
+                            </td>
+                            <td className="p-4">
+                              <div className="flex items-center gap-1 font-bold text-espresso-900">
+                                <Star size={13} className="fill-amberGold-500 text-amberGold-500" />
+                                <span>{p.rating !== undefined ? p.rating : 4.8}</span>
+                              </div>
+                              <div className="text-[10px] text-espresso-900/60 font-mono whitespace-nowrap">({p.reviewCount || 0} reviews)</div>
+                            </td>
+                            <td className="p-4">
+                              {p.stock === 0 ? (
+                                <span className="px-2.5 py-1 rounded-full font-mono text-[10px] font-bold bg-red-100 text-red-800 border border-red-300 whitespace-nowrap inline-block">
+                                  Out of Stock
+                                </span>
+                              ) : p.stock < 30 ? (
+                                <span className="px-2.5 py-1 rounded-full font-mono text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-300 whitespace-nowrap inline-block">
+                                  Low Stock ({p.stock})
+                                </span>
+                              ) : (
+                                <span className="px-2.5 py-1 rounded-full font-mono text-[10px] font-bold bg-emerald-100 text-emerald-800 border border-emerald-300 whitespace-nowrap inline-block">
+                                  In Stock ({p.stock})
+                                </span>
+                              )}
+                            </td>
+                            <td className="p-4">
+                              <span className="bg-cream-300 text-espresso-900 px-2 py-0.5 rounded text-[10px] font-semibold whitespace-nowrap inline-block">
+                                {p.badge || 'Standard'}
+                              </span>
+                            </td>
+                            <td className="p-4 text-right space-x-1 whitespace-nowrap">
+                              <button
+                                onClick={() => handleOpenEditModal(p)}
+                                className="p-2 text-forest-700 hover:text-forest-900 hover:bg-cream-200 rounded-lg transition-colors"
+                                title="Edit Coffee Product"
+                              >
+                                <Edit size={16} />
+                              </button>
+                              <button
+                                onClick={() => setDeletingProduct(p)}
+                                className="p-2 text-red-600 hover:text-red-800 hover:bg-red-50 rounded-lg transition-colors"
+                                title="Delete Coffee Product"
+                              >
+                                <Trash2 size={16} />
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               )}
             </div>
           </div>
@@ -1027,7 +1120,70 @@ export const AdminDashboard = () => {
             <h2 className="font-serif text-2xl font-bold text-espresso-900">Active Subscribers ({subscriptions.length})</h2>
 
             <div className="bg-cream-200/60 border border-cream-300 rounded-2xl overflow-hidden shadow-sm">
-              <table className="w-full text-left text-xs text-espresso-900">
+              {/* MOBILE SUBSCRIBERS CARDS (< md) */}
+              <div className="md:hidden divide-y divide-cream-300">
+                {subscriptions.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-espresso-900/50">
+                    0 / No active coffee subscriptions recorded in MongoDB yet.
+                  </div>
+                ) : (
+                  subscriptions.map(s => {
+                    const codeName = s.assignedPromoCode || 'BREWLY5';
+                    const matchingDiscount = discounts.find(d => d.code === codeName);
+                    const isActive = matchingDiscount ? matchingDiscount.active !== false : true;
+                    const isUsed = matchingDiscount ? matchingDiscount.isUsed : false;
+
+                    return (
+                      <div key={s.id} className="p-4 space-y-2.5 text-xs">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="font-mono font-bold text-amberGold-600 text-[11px]">{s.id}</div>
+                            <div className="font-serif font-bold text-sm text-espresso-900">{s.planName}</div>
+                            <div className="text-[11px] font-semibold text-espresso-900/80 truncate">{s.customerName} ({s.customerEmail})</div>
+                          </div>
+                          <span className="bg-green-200 text-green-800 font-bold px-2 py-0.5 rounded text-[10px] whitespace-nowrap shrink-0">
+                            {s.status}
+                          </span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-espresso-900/70">
+                          <span>{s.frequency}</span>
+                          <span className="font-mono">Next: {s.nextDelivery}</span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <span className="bg-espresso-900 text-amberGold-400 font-mono font-bold px-2.5 py-1 rounded-lg text-[11px] inline-flex items-center gap-1">
+                            <Tag size={12} className="text-amberGold-400" />
+                            <span>{codeName}</span>
+                            <span className="text-[9px] text-emerald-400 font-sans">({s.promoDiscountPercent || matchingDiscount?.discountPercent || 5}% OFF)</span>
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className={`px-2 py-0.5 rounded font-mono font-bold text-[9px] border whitespace-nowrap ${
+                              isUsed
+                                ? 'bg-gray-200 text-gray-700 border-gray-300'
+                                : isActive
+                                ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                                : 'bg-red-100 text-red-800 border-red-300'
+                            }`}>
+                              {isUsed ? 'Used' : isActive ? 'Active Perk' : 'Disabled'}
+                            </span>
+                            {matchingDiscount && (
+                              <button
+                                onClick={() => handleToggleDiscountStatus(matchingDiscount)}
+                                className="text-espresso-900/60 hover:text-espresso-900 underline text-[10px] font-semibold"
+                              >
+                                {isActive ? 'Deactivate' : 'Enable'}
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+
+              {/* DESKTOP TABLE (md+) */}
+              <div className="hidden md:block overflow-x-auto">
+                <table className="w-full text-left text-xs text-espresso-900">
                 <thead className="bg-cream-300/80 uppercase font-mono text-[10px] text-espresso-900/70 border-b border-cream-300">
                   <tr>
                     <th className="p-4">Sub ID</th>
@@ -1096,7 +1252,8 @@ export const AdminDashboard = () => {
                     })
                   )}
                 </tbody>
-              </table>
+                </table>
+              </div>
             </div>
           </div>
         )}

@@ -98,7 +98,10 @@ export const Navbar = () => {
       {/* ── TOP STRIP: Admin Suite status bar for admins, Promotional strip for customers ── */}
       {isAdminMode ? (
         <div className="bg-espresso-900 px-3 py-1 flex items-center justify-center border-b border-amberGold-500/20">
-          <p className="text-[10px] sm:text-[11px] font-mono text-amberGold-400 tracking-wider uppercase text-center truncate">
+          <p className="sm:hidden text-[10px] font-mono text-amberGold-400 tracking-wider uppercase text-center truncate">
+            Brewly &amp; Co. Admin · Authenticated Session
+          </p>
+          <p className="hidden sm:block text-[11px] font-mono text-amberGold-400 tracking-wider uppercase text-center truncate">
             Brewly &amp; Co. Admin Dashboard · Authenticated Management Session
           </p>
         </div>
