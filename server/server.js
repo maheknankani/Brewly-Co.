@@ -40,6 +40,97 @@ const app = express();
 const PORT = process.env.PORT || 5000;
 
 app.use(cors());
+
+// Stripe Webhook must receive raw JSON payload BEFORE express.json() for signature verification
+app.post('/api/webhooks/stripe', express.raw({ type: 'application/json' }), async (req, res) => {
+  try {
+    if (!stripe) {
+      return res.status(400).json({ received: false, message: 'Stripe is not initialized' });
+    }
+
+    const sig = req.headers['stripe-signature'];
+    const webhookSecret = (process.env.STRIPE_WEBHOOK_SECRET || '').trim();
+    let event;
+
+    if (webhookSecret) {
+      try {
+        event = stripe.webhooks.constructEvent(req.body, sig, webhookSecret);
+      } catch (err) {
+        console.warn('⚠️ Stripe webhook signature verification failed:', err.message);
+        return res.status(400).send(`Webhook Error: ${err.message}`);
+      }
+    } else {
+      try {
+        const rawText = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : JSON.stringify(req.body);
+        event = JSON.parse(rawText);
+      } catch (err) {
+        return res.status(400).send('Invalid webhook JSON payload');
+      }
+    }
+
+    const eventType = event?.type;
+    const obj = event?.data?.object;
+
+    if (eventType === 'checkout.session.completed' || eventType === 'checkout.session.async_payment_succeeded') {
+      const sessionId = obj?.id;
+      if (sessionId) {
+        try {
+          const result = await fulfillStripeCheckoutSession({
+            sessionId,
+            customerEmail: obj?.customer_details?.email || obj?.customer_email || obj?.metadata?.customerEmail,
+            source: 'webhook'
+          });
+          console.log(`✅ Webhook ${eventType} processed for session ${sessionId} -> Order #${result.order?.id}`);
+        } catch (fulfillErr) {
+          if (fulfillErr.code === 'PAYMENT_NOT_CONFIRMED') {
+            console.log(`ℹ️ Webhook ${eventType} for ${sessionId}: payment not yet paid (${fulfillErr.message})`);
+          } else {
+            console.error(`❌ Webhook fulfillment error for ${sessionId}:`, fulfillErr);
+            return res.status(500).json({ received: false, error: fulfillErr.message });
+          }
+        }
+      }
+    } else if (eventType === 'checkout.session.async_payment_failed' || eventType === 'payment_intent.payment_failed') {
+      const failedSessionId = eventType === 'checkout.session.async_payment_failed' ? obj?.id : null;
+      const failedPiId = eventType === 'payment_intent.payment_failed' ? obj?.id : (typeof obj?.payment_intent === 'string' ? obj.payment_intent : obj?.payment_intent?.id);
+      console.warn(`❌ Stripe payment failed event (${eventType}):`, failedSessionId || failedPiId);
+
+      const query = failedSessionId
+        ? { stripePaymentId: failedSessionId }
+        : failedPiId
+          ? { stripePaymentIntentId: failedPiId }
+          : null;
+
+      if (query) {
+        await Order.updateOne(
+          { ...query, paymentStatus: { $nin: ['Paid', 'Refunded'] }, status: { $ne: 'Cancelled' } },
+          { $set: { paymentStatus: 'Failed', stripeGatewayStatus: 'payment_failed' } }
+        ).catch(e => console.warn('Failed payment status update note:', e.message));
+      }
+    } else if (eventType === 'charge.refunded') {
+      const piId = typeof obj?.payment_intent === 'string' ? obj.payment_intent : obj?.payment_intent?.id;
+      if (piId) {
+        await Order.updateOne(
+          { stripePaymentIntentId: piId, refundStatus: { $ne: 'Refunded' } },
+          {
+            $set: {
+              paymentStatus: 'Refunded',
+              refundStatus: 'Refunded',
+              refundAmount: (obj.amount_refunded || 0) / 100,
+              refundedAt: new Date()
+            }
+          }
+        ).catch(e => console.warn('Charge refunded sync note:', e.message));
+      }
+    }
+
+    res.json({ received: true });
+  } catch (err) {
+    console.error('❌ Stripe webhook handler error:', err);
+    res.status(500).json({ received: false, error: err.message });
+  }
+});
+
 app.use(express.json());
 
 // Connect to MongoDB Atlas
@@ -126,10 +217,17 @@ const runOptionalTransaction = async (workFn) => {
   }
 };
 
+// Prevent duplicate confirmation emails when webhook + client redirect arrive simultaneously
+const queuedConfirmationEmailOrderIds = new Set();
+
 // Dispatch order confirmation email asynchronously without blocking checkout responses
 const queueOrderConfirmationEmail = (order) => {
+  if (!order?.id || order.confirmationEmailSent || queuedConfirmationEmailOrderIds.has(order.id)) {
+    return false;
+  }
   const emailQueued = hasSmtpConfig() && Boolean(order?.customerEmail);
   if (emailQueued) {
+    queuedConfirmationEmailOrderIds.add(order.id);
     setImmediate(() => {
       sendOrderConfirmationEmail(order)
         .then(() => {
@@ -137,6 +235,7 @@ const queueOrderConfirmationEmail = (order) => {
           return Order.updateOne({ id: order.id }, { $set: { confirmationEmailSent: true } });
         })
         .catch(err => {
+          queuedConfirmationEmailOrderIds.delete(order.id);
           console.error(`❌ Failed to dispatch order confirmation email for #${order.id}:`, err.message);
         });
     });
@@ -420,6 +519,11 @@ app.post('/api/orders', async (req, res) => {
   try {
     const orderId = 'BRW-' + Math.floor(1000 + Math.random() * 9000);
     const isCodOrder = /cash|cod/i.test(String(req.body?.paymentMethod || ''));
+    const sanitizedBody = { ...req.body };
+    // Never persist null/empty stripePaymentId so the partial unique index applies strictly to Stripe sessions
+    if (!sanitizedBody.stripePaymentId) {
+      delete sanitizedBody.stripePaymentId;
+    }
     const newOrder = new Order({
       id: orderId,
       date: new Date(),
@@ -432,7 +536,7 @@ app.post('/api/orders', async (req, res) => {
         { step: 'Dispatched with Carrier', date: 'Pending', completed: false },
         { step: 'Delivered', date: 'Pending', completed: false }
       ],
-      ...req.body
+      ...sanitizedBody
     });
 
     await newOrder.save();
@@ -1716,67 +1820,42 @@ app.post('/api/create-payment-intent', async (req, res) => {
   }
 });
 
-app.post('/api/create-checkout-session', async (req, res) => {
-  try {
-    const { items, customerEmail, customerName, customerPhone, shippingAddress, discountCode, discountAmount, shipping } = req.body;
+// Serialize concurrent Stripe fulfillments (e.g., webhook + client redirect) per sessionId
+const inflightStripeFulfillments = new Map();
 
-    if (!stripe) {
-      return res.status(400).json({ success: false, message: 'Stripe is not initialized' });
-    }
+const SHIPPING_LINE_ITEM_NAME = 'Brewly Priority Shipping';
 
-    const lineItems = (items || []).map(item => ({
-      price_data: {
-        currency: 'usd',
-        product_data: {
-          name: item.name || item.productName || 'Brewly Specialty Coffee',
-          description: `${item.weight || '250g'} • ${item.grind || 'Whole Bean'}`
-        },
-        unit_amount: Math.round((item.price || 20) * 100)
-      },
-      quantity: item.quantity || 1
-    }));
-
-    const session = await stripe.checkout.sessions.create({
-      payment_method_types: ['card'],
-      line_items: lineItems.length > 0 ? lineItems : [{
-        price_data: {
-          currency: 'usd',
-          product_data: { name: 'Brewly Coffee Order' },
-          unit_amount: 2000
-        },
-        quantity: 1
-      }],
-      mode: 'payment',
-      customer_email: customerEmail,
-      metadata: {
-        customerName: customerName || 'Valued Customer',
-        customerPhone: customerPhone || '',
-        shippingAddress: typeof shippingAddress === 'object' ? JSON.stringify(shippingAddress) : (shippingAddress || ''),
-        discountCode: discountCode || '',
-        discountAmount: String(discountAmount || 0),
-        shipping: String(shipping || 0),
-        itemIds: (items || []).map(i => i.productId || i.id || '').filter(Boolean).join(',').slice(0, 450)
-      },
-      success_url: `${req.headers.origin || 'http://localhost:5173'}?checkout_status=success&session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${req.headers.origin || 'http://localhost:5173'}?checkout_status=cancel`
-    });
-
-    res.json({ success: true, url: session.url, id: session.id });
-  } catch (err) {
-    console.error('Stripe Checkout Session creation error:', err);
-    res.status(500).json({ success: false, error: err.message });
+const buildCompactItemsMeta = (items = []) => {
+  const compact = [];
+  for (const item of items) {
+    const entry = {
+      id: item.productId || item.id || '',
+      w: item.weight || '250g',
+      g: item.grind || 'Whole Bean',
+      q: Number(item.quantity) || 1,
+      p: Number(item.price) || 0
+    };
+    const candidate = JSON.stringify([...compact, entry]);
+    if (candidate.length > 480) break;
+    compact.push(entry);
   }
-});
+  return JSON.stringify(compact);
+};
 
-// Verify Stripe Checkout Session and Create Paid Order in MongoDB
-app.post('/api/verify-checkout-session', async (req, res) => {
-  try {
-    const { sessionId, customerEmail } = req.body;
-    if (!sessionId) {
-      return res.status(400).json({ success: false, message: 'Session ID is required for verification' });
-    }
+// Shared idempotent Stripe checkout fulfillment (called by both /api/verify-checkout-session and /api/webhooks/stripe)
+const fulfillStripeCheckoutSession = async ({ sessionId, customerEmail, source = 'client' }) => {
+  if (!sessionId) {
+    const err = new Error('Session ID is required for verification');
+    err.statusCode = 400;
+    throw err;
+  }
 
-    // 1. Prevent duplicate orders for the same Stripe checkout session
+  if (inflightStripeFulfillments.has(sessionId)) {
+    return inflightStripeFulfillments.get(sessionId);
+  }
+
+  const runPromise = (async () => {
+    // 1. Return existing order immediately if already fulfilled (idempotent across webhook + redirect + refresh)
     let existingOrder = await Order.findOne({ stripePaymentId: sessionId });
     if (existingOrder) {
       const emailSent = Boolean(existingOrder.confirmationEmailSent);
@@ -1785,14 +1864,14 @@ app.post('/api/verify-checkout-session', async (req, res) => {
         ? generateCustomerToken(existingOrder.customerEmail, existingOrder.customerName)
         : null;
 
-      return res.json({
-        success: true,
+      return {
+        alreadyExisted: true,
         order: existingOrder,
         emailSent,
         emailQueued,
         customerToken,
         message: 'Order already verified and confirmed'
-      });
+      };
     }
 
     let session = null;
@@ -1815,36 +1894,54 @@ app.post('/api/verify-checkout-session', async (req, res) => {
         customerDetails = session.customer_details || {};
         metadata = session.metadata || {};
         amountTotal = (session.amount_total || 0) / 100;
+
+        let parsedItemsMeta = [];
+        if (metadata.itemsMeta) {
+          try {
+            const parsed = JSON.parse(metadata.itemsMeta);
+            if (Array.isArray(parsed)) parsedItemsMeta = parsed;
+          } catch (e) {}
+        }
         const metaItemIds = String(metadata.itemIds || '').split(',').filter(Boolean);
+
         if (session.line_items && session.line_items.data) {
-          lineItems = session.line_items.data.map((item, idx) => ({
-            productId: metaItemIds[idx] || undefined,
-            productName: item.description || item.price?.product?.name || 'Brewly Specialty Coffee',
-            quantity: item.quantity || 1,
-            price: (item.amount_total || 2000) / 100 / (item.quantity || 1),
-            weight: '250g',
-            grind: 'Whole Bean'
-          }));
+          const productLines = session.line_items.data.filter(
+            (item) => (item.description || item.price?.product?.name) !== SHIPPING_LINE_ITEM_NAME
+          );
+          lineItems = productLines.map((item, idx) => {
+            const meta = parsedItemsMeta[idx] || {};
+            const qty = item.quantity || Number(meta.q) || 1;
+            const unitPrice = Number(meta.p) > 0
+              ? Number(meta.p)
+              : Number(((item.amount_subtotal || item.amount_total || 2000) / 100 / qty).toFixed(2));
+            return {
+              productId: meta.id || metaItemIds[idx] || undefined,
+              productName: item.description || item.price?.product?.name || 'Brewly Specialty Coffee',
+              quantity: qty,
+              price: unitPrice,
+              weight: meta.w || '250g',
+              grind: meta.g || 'Whole Bean'
+            };
+          });
         }
       } catch (stripeErr) {
-        console.error('Failed to retrieve Stripe Checkout Session:', stripeErr);
-        return res.status(502).json({
-          success: false,
-          message: 'Unable to verify your Stripe payment. Please try again or contact support.'
-        });
+        console.error(`Failed to retrieve Stripe Checkout Session (${source}):`, stripeErr);
+        const err = new Error('Unable to verify your Stripe payment. Please try again or contact support.');
+        err.statusCode = 502;
+        throw err;
       }
     }
 
-    // Allow simulated test sessions in local development environments
+    // Allow simulated test sessions in non-production environments
     if (!paymentConfirmed && process.env.NODE_ENV !== 'production' && sessionId.startsWith('sim_')) {
       paymentConfirmed = true;
     }
 
     if (!paymentConfirmed) {
-      return res.status(400).json({
-        success: false,
-        message: 'Payment has not been confirmed by Stripe. Order cannot be marked as paid.'
-      });
+      const err = new Error('Payment has not been confirmed by Stripe. Order cannot be marked as paid.');
+      err.statusCode = 400;
+      err.code = 'PAYMENT_NOT_CONFIRMED';
+      throw err;
     }
 
     let parsedAddress = {
@@ -1862,16 +1959,27 @@ app.post('/api/verify-checkout-session', async (req, res) => {
       }
     }
 
-    const email = customerDetails.email || (session && session.customer_email) || customerEmail;
+    const email = customerDetails.email || (session && session.customer_email) || metadata.customerEmail || customerEmail;
     if (!email) {
-      return res.status(400).json({
-        success: false,
-        message: 'A customer email address is required to confirm this order.'
-      });
+      const err = new Error('A customer email address is required to confirm this order.');
+      err.statusCode = 400;
+      throw err;
     }
+
     const name = metadata.customerName || customerDetails.name || 'Valued Customer';
     const phone = metadata.customerPhone || customerDetails.phone || '+1 555-0192';
     const orderId = 'BRW-' + Math.floor(1000 + Math.random() * 9000);
+    const itemsList = lineItems.length > 0 ? lineItems : [
+      { productName: 'Brewly Artisan Single-Origin Roast', quantity: 1, price: amountTotal || 22.00, weight: '250g', grind: 'Whole Bean' }
+    ];
+    const computedSubtotal = Number(
+      itemsList.reduce((sum, item) => sum + Number(item.price || 0) * Number(item.quantity || 1), 0).toFixed(2)
+    );
+    const shippingAmount = Number(metadata.shipping) || 0;
+    const discountAmount = Number(metadata.discountAmount) || 0;
+    const finalTotal = amountTotal > 0
+      ? Number(amountTotal.toFixed(2))
+      : Math.max(0, Number((computedSubtotal - discountAmount + shippingAmount).toFixed(2)));
 
     const newOrder = new Order({
       id: orderId,
@@ -1881,16 +1989,16 @@ app.post('/api/verify-checkout-session', async (req, res) => {
       paymentMethod: 'Stripe Official Hosted Checkout',
       stripePaymentId: sessionId,
       stripePaymentIntentId: paymentIntentId,
+      stripeGatewayStatus: session?.payment_status || 'paid',
+      discountCode: metadata.discountCode || undefined,
       customerName: name,
       customerEmail: email.toLowerCase(),
       customerPhone: phone,
-      items: lineItems.length > 0 ? lineItems : [
-        { productName: 'Brewly Artisan Single-Origin Roast', quantity: 1, price: amountTotal || 22.00, weight: '250g', grind: 'Whole Bean' }
-      ],
-      total: amountTotal || 22.00,
-      subtotal: amountTotal || 22.00,
-      shipping: Number(metadata.shipping) || 0,
-      discount: Number(metadata.discountAmount) || 0,
+      items: itemsList,
+      total: finalTotal,
+      subtotal: computedSubtotal || finalTotal,
+      shipping: shippingAmount,
+      discount: discountAmount,
       shippingAddress: parsedAddress,
       trackingSteps: [
         { step: 'Order Placed', date: 'Just now', completed: true },
@@ -1901,12 +2009,34 @@ app.post('/api/verify-checkout-session', async (req, res) => {
       ]
     });
 
-    await newOrder.save();
+    try {
+      await newOrder.save();
+    } catch (saveErr) {
+      // Unique index race fallback if webhook and redirect wrote at the same millisecond
+      if (saveErr && saveErr.code === 11000) {
+        const winnerOrder = await Order.findOne({ stripePaymentId: sessionId });
+        if (winnerOrder) {
+          const emailSent = Boolean(winnerOrder.confirmationEmailSent);
+          const emailQueued = !emailSent ? queueOrderConfirmationEmail(winnerOrder) : false;
+          const customerToken = winnerOrder.customerEmail
+            ? generateCustomerToken(winnerOrder.customerEmail, winnerOrder.customerName)
+            : null;
+          return {
+            alreadyExisted: true,
+            order: winnerOrder,
+            emailSent,
+            emailQueued,
+            customerToken,
+            message: 'Order already verified and confirmed'
+          };
+        }
+      }
+      throw saveErr;
+    }
 
-    // 2. Decrement product stock inventory & mark coupon / notify in parallel
+    // 2. Decrement stock inventory, mark coupon usage, and create in-app notification concurrently
     const postVerifyOps = [decrementStockForItems(newOrder.items)];
 
-    // 3. Mark coupon code as used if provided
     if (metadata.discountCode) {
       postVerifyOps.push(
         Discount.findOneAndUpdate(
@@ -1916,7 +2046,6 @@ app.post('/api/verify-checkout-session', async (req, res) => {
       );
     }
 
-    // 4. Create in-app customer notification in MongoDB
     if (newOrder.customerEmail) {
       const notif = new Notification({
         id: 'NOTIF-' + Date.now(),
@@ -1932,23 +2061,143 @@ app.post('/api/verify-checkout-session', async (req, res) => {
 
     await Promise.all(postVerifyOps);
 
-    // 5. Dispatch confirmation email asynchronously (same fast path as COD)
+    // 3. Dispatch confirmation email once asynchronously
     const emailQueued = queueOrderConfirmationEmail(newOrder);
     const customerToken = newOrder.customerEmail
       ? generateCustomerToken(newOrder.customerEmail, newOrder.customerName)
       : null;
 
-    res.json({
-      success: true,
+    return {
+      alreadyExisted: false,
       message: 'Stripe payment verified successfully! Order created.',
       emailSent: false,
       emailQueued,
       customerToken,
       order: newOrder
+    };
+  })();
+
+  inflightStripeFulfillments.set(sessionId, runPromise);
+  try {
+    return await runPromise;
+  } finally {
+    inflightStripeFulfillments.delete(sessionId);
+  }
+};
+
+app.post('/api/create-checkout-session', async (req, res) => {
+  try {
+    const { items, customerEmail, customerName, customerPhone, shippingAddress, discountCode, discountAmount, shipping } = req.body;
+
+    if (!stripe) {
+      return res.status(400).json({ success: false, message: 'Stripe is not initialized' });
+    }
+
+    const lineItems = (items || []).map(item => ({
+      price_data: {
+        currency: 'usd',
+        product_data: {
+          name: item.name || item.productName || 'Brewly Specialty Coffee',
+          description: `${item.weight || '250g'} • ${item.grind || 'Whole Bean'}`
+        },
+        unit_amount: Math.round((Number(item.price) || 20) * 100)
+      },
+      quantity: Number(item.quantity) || 1
+    }));
+
+    const parsedShipping = Number(shipping) || 0;
+    if (parsedShipping > 0 && lineItems.length > 0) {
+      lineItems.push({
+        price_data: {
+          currency: 'usd',
+          product_data: {
+            name: SHIPPING_LINE_ITEM_NAME,
+            description: 'Insured roastery carrier delivery'
+          },
+          unit_amount: Math.round(parsedShipping * 100)
+        },
+        quantity: 1
+      });
+    }
+
+    const origin = (req.headers.origin || process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '');
+    const sessionParams = {
+      payment_method_types: ['card'],
+      line_items: lineItems.length > 0 ? lineItems : [{
+        price_data: {
+          currency: 'usd',
+          product_data: { name: 'Brewly Coffee Order' },
+          unit_amount: 2000
+        },
+        quantity: 1
+      }],
+      mode: 'payment',
+      customer_email: customerEmail,
+      metadata: {
+        customerName: customerName || 'Valued Customer',
+        customerEmail: customerEmail || '',
+        customerPhone: customerPhone || '',
+        shippingAddress: typeof shippingAddress === 'object' ? JSON.stringify(shippingAddress) : (shippingAddress || ''),
+        discountCode: discountCode || '',
+        discountAmount: String(discountAmount || 0),
+        shipping: String(parsedShipping),
+        itemsMeta: buildCompactItemsMeta(items || []),
+        itemIds: (items || []).map(i => i.productId || i.id || '').filter(Boolean).join(',').slice(0, 450)
+      },
+      success_url: `${origin}/?checkout_status=success&session_id={CHECKOUT_SESSION_ID}`,
+      cancel_url: `${origin}/?checkout_status=cancel`
+    };
+
+    const parsedDiscountCents = Math.round((Number(discountAmount) || 0) * 100);
+    if (parsedDiscountCents > 0 && stripe.coupons?.create) {
+      try {
+        const coupon = await stripe.coupons.create({
+          amount_off: parsedDiscountCents,
+          currency: 'usd',
+          duration: 'once',
+          name: discountCode ? `Code: ${String(discountCode).toUpperCase()}` : 'Brewly Order Discount'
+        });
+        sessionParams.discounts = [{ coupon: coupon.id }];
+      } catch (couponErr) {
+        console.warn('Stripe inline coupon note:', couponErr.message);
+      }
+    }
+
+    const session = await stripe.checkout.sessions.create(sessionParams);
+
+    res.json({ success: true, url: session.url, id: session.id });
+  } catch (err) {
+    console.error('Stripe Checkout Session creation error:', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// Verify Stripe Checkout Session and Create Paid Order in MongoDB
+app.post('/api/verify-checkout-session', async (req, res) => {
+  try {
+    const { sessionId, customerEmail } = req.body;
+    const result = await fulfillStripeCheckoutSession({
+      sessionId,
+      customerEmail,
+      source: 'client'
+    });
+
+    res.json({
+      success: true,
+      message: result.message,
+      emailSent: result.emailSent,
+      emailQueued: result.emailQueued,
+      customerToken: result.customerToken,
+      order: result.order
     });
   } catch (err) {
     console.error('Error verifying Stripe checkout session:', err);
-    res.status(500).json({ success: false, error: err.message });
+    const status = err.statusCode || 500;
+    res.status(status).json({
+      success: false,
+      message: status < 500 || status === 502 ? err.message : undefined,
+      error: err.message
+    });
   }
 });
 

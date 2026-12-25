@@ -7,7 +7,16 @@ const StoreContext = createContext();
 export const StoreProvider = ({ children }) => {
   const [products, setProducts] = useState(fallbackProducts);
   const [loadingProducts, setLoadingProducts] = useState(true);
-  const [cart, setCart] = useState([]);
+  const [cart, setCart] = useState(() => {
+    try {
+      const pending = sessionStorage.getItem('brewly_pending_cart');
+      if (pending) {
+        const parsed = JSON.parse(pending);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (e) {}
+    return [];
+  });
   const [wishlist, setWishlist] = useState(['prod-1']); // default saved favorite
   const [appliedDiscount, setAppliedDiscount] = useState(null);
   const [subscriberCode, setSubscriberCode] = useState(() => {
@@ -45,7 +54,14 @@ export const StoreProvider = ({ children }) => {
   const [isAdminLoginModalOpen, setIsAdminLoginModalOpen] = useState(false);
 
   // Active Navigation Page & Admin Tab
-  const [currentPage, setCurrentPageState] = useState(() => (localStorage.getItem('brewly_admin_token') ? 'admin' : 'home'));
+  const [currentPage, setCurrentPageState] = useState(() => {
+    if (localStorage.getItem('brewly_admin_token')) return 'admin';
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('checkout_status')) return 'checkout';
+    }
+    return 'home';
+  });
   const [adminActiveTab, setAdminActiveTab] = useState('products'); // 'products', 'analytics', 'orders', 'inventory', 'subscriptions', 'discounts'
 
   // User & Role State
@@ -339,6 +355,9 @@ export const StoreProvider = ({ children }) => {
   const clearCart = () => {
     setCart([]);
     setAppliedDiscount(null);
+    try {
+      sessionStorage.removeItem('brewly_pending_cart');
+    } catch (e) {}
   };
 
   const toggleWishlist = (productId) => {

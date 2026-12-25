@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useStore } from '../context/StoreContext';
 import { api } from '../utils/api';
 import confetti from 'canvas-confetti';
@@ -41,6 +41,11 @@ export const CheckoutPage = () => {
 
   const [isProcessing, setIsProcessing] = useState(false);
   const [completedOrder, setCompletedOrder] = useState(null);
+  const [isVerifyingStripe, setIsVerifyingStripe] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('checkout_status') === 'success' && Boolean(params.get('session_id'));
+  });
+  const verifyingSessionRef = useRef(null);
 
   // Warm up backend on mount (helps avoid Render cold-start latency on submit)
   useEffect(() => {
@@ -53,7 +58,22 @@ export const CheckoutPage = () => {
     const checkoutStatus = params.get('checkout_status');
     const sessionId = params.get('session_id');
 
+    const cleanCheckoutQueryParams = () => {
+      try {
+        const currentUrl = new URL(window.location.href);
+        currentUrl.searchParams.delete('checkout_status');
+        currentUrl.searchParams.delete('session_id');
+        window.history.replaceState({}, document.title, currentUrl.pathname + currentUrl.search);
+      } catch (e) {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+    };
+
     if (checkoutStatus === 'success' && sessionId) {
+      if (verifyingSessionRef.current === sessionId) return;
+      verifyingSessionRef.current = sessionId;
+
+      setIsVerifyingStripe(true);
       setIsProcessing(true);
       api.verifyCheckoutSession({ sessionId })
         .then(res => {
@@ -80,7 +100,7 @@ export const CheckoutPage = () => {
               ? '💳 Stripe payment verified! Order confirmation email sent.'
               : res.emailQueued
               ? '💳 Stripe payment verified! Confirmation email is being sent.'
-              : '💳 Stripe payment verified! The order confirmation email could not be sent.');
+              : '💳 Stripe payment verified! Order saved to your account.');
           } else {
             showToast(res.message || 'Unable to verify your Stripe payment. Please try again or contact support.');
           }
@@ -91,13 +111,17 @@ export const CheckoutPage = () => {
         })
         .finally(() => {
           setIsProcessing(false);
-          const cleanUrl = window.location.pathname;
-          window.history.replaceState({}, document.title, cleanUrl);
+          setIsVerifyingStripe(false);
+          cleanCheckoutQueryParams();
         });
     } else if (checkoutStatus === 'cancel') {
+      if (verifyingSessionRef.current === 'cancelled') return;
+      verifyingSessionRef.current = 'cancelled';
+      try {
+        sessionStorage.removeItem('brewly_pending_cart');
+      } catch (e) {}
       showToast('Stripe checkout was cancelled. Your cart items were preserved.');
-      const cleanUrl = window.location.pathname;
-      window.history.replaceState({}, document.title, cleanUrl);
+      cleanCheckoutQueryParams();
     }
   }, []);
 
@@ -213,6 +237,9 @@ export const CheckoutPage = () => {
         shipping
       });
       if (res.success && res.url) {
+        try {
+          sessionStorage.setItem('brewly_pending_cart', JSON.stringify(cart));
+        } catch (e) {}
         window.location.href = res.url;
       } else {
         showToast(res.message || 'Error launching Stripe Sandbox session.');
@@ -224,6 +251,22 @@ export const CheckoutPage = () => {
       setIsProcessing(false);
     }
   };
+
+  if (isVerifyingStripe && !completedOrder) {
+    return (
+      <div className="py-12 bg-cream-100 min-h-screen flex items-center justify-center p-4">
+        <div className="bg-cream-200/90 border border-cream-300 rounded-3xl p-8 sm:p-10 max-w-md w-full text-center space-y-4 shadow-2xl">
+          <div className="w-12 h-12 border-4 border-forest-700/20 border-t-forest-700 rounded-full animate-spin mx-auto" />
+          <h2 className="text-2xl font-serif font-bold text-espresso-900">
+            Confirming Your Payment
+          </h2>
+          <p className="text-xs text-espresso-900/70">
+            Verifying your Stripe transaction and preparing your order receipt...
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   if (completedOrder) {
     return (
@@ -291,12 +334,6 @@ export const CheckoutPage = () => {
                 {completedOrder.paymentMethod || (paymentMethod === 'cash' ? 'Cash on Delivery (COD)' : 'Online Card Payment')}
               </span>
             </div>
-            {completedOrder.stripePaymentId && (
-              <div className="flex justify-between font-bold text-indigo-900 font-mono text-[11px] bg-indigo-50 p-2 rounded-lg border border-indigo-100">
-                <span>Stripe Payment TxID:</span>
-                <span>{completedOrder.stripePaymentId}</span>
-              </div>
-            )}
             <div className="flex justify-between font-bold text-espresso-900">
               <span>Total Amount</span>
               <span>${completedOrder.total ? completedOrder.total.toFixed(2) : grandTotal.toFixed(2)}</span>

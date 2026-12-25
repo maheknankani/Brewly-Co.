@@ -7,7 +7,7 @@ const OrderSchema = new mongoose.Schema({
   customerPhone: { type: String },
   paymentMethod: { type: String },
   paymentStatus: { type: String },
-  stripePaymentId: { type: String, index: true },
+  stripePaymentId: { type: String },
   stripePaymentIntentId: { type: String },
   stripeGatewayStatus: { type: String },
   refundStatus: { type: String, default: 'None' },
@@ -51,5 +51,15 @@ const OrderSchema = new mongoose.Schema({
     zip: { type: String }
   }
 }, { timestamps: true });
+
+// Enforce uniqueness only on non-empty Stripe session IDs so COD orders never collide
+OrderSchema.index(
+  { stripePaymentId: 1 },
+  {
+    name: 'uniq_stripe_session_id',
+    unique: true,
+    partialFilterExpression: { stripePaymentId: { $type: 'string' } }
+  }
+);
 
 module.exports = mongoose.model('Order', OrderSchema);
