@@ -252,32 +252,32 @@ export const ProductDetailModal = () => {
                 </div>
 
                 {/* Purchase Mode */}
-                <div className="grid grid-cols-2 gap-3 pt-1">
+                <div className="grid grid-cols-2 gap-2.5 sm:gap-3 pt-1">
                   <button
                     type="button"
                     onClick={() => setPurchaseType('onetime')}
-                    className={`p-2.5 rounded-xl border text-left transition-all ${
+                    className={`p-2.5 rounded-xl border text-left transition-all flex flex-col justify-between gap-1 ${
                       purchaseType === 'onetime'
                         ? 'border-forest-700 bg-forest-700/10 font-bold'
                         : 'border-cream-300 bg-cream-50'
                     }`}
                   >
-                    <div className="text-xs font-semibold text-espresso-900">One-Time ({weight})</div>
+                    <div className="text-[11px] sm:text-xs font-semibold text-espresso-900 whitespace-nowrap">One-Time ({weight})</div>
                     <div className="text-xs font-bold text-espresso-900">${basePrice.toFixed(2)}</div>
                   </button>
 
                   <button
                     type="button"
                     onClick={() => setPurchaseType('subscribe')}
-                    className={`p-2.5 rounded-xl border text-left transition-all ${
+                    className={`p-2.5 rounded-xl border text-left transition-all flex flex-col justify-between gap-1 ${
                       purchaseType === 'subscribe'
                         ? 'border-forest-700 bg-forest-700/10 font-bold'
                         : 'border-cream-300 bg-cream-50'
                     }`}
                   >
-                    <div className="text-xs font-semibold text-forest-700 flex items-center justify-between">
-                      <span>Subscribe ({weight})</span>
-                      <span className="text-[10px] bg-amberGold-500/20 text-amberGold-600 px-1 rounded">Save 15%</span>
+                    <div className="text-[11px] sm:text-xs font-semibold text-forest-700 flex flex-wrap items-center justify-between gap-1">
+                      <span className="whitespace-nowrap">Subscribe ({weight})</span>
+                      <span className="text-[10px] bg-amberGold-500/20 text-amberGold-600 px-1.5 py-0.5 rounded whitespace-nowrap shrink-0">Save 15%</span>
                     </div>
                     <div className="text-xs font-bold text-espresso-900">${subPrice.toFixed(2)}</div>
                   </button>
@@ -285,12 +285,12 @@ export const ProductDetailModal = () => {
               </div>
 
               {/* Actions & Stock Info */}
-              <div className="flex items-center gap-3 pt-4 border-t border-cream-300">
-                <div className="flex items-center border border-cream-300 rounded-xl bg-cream-50 px-2 py-1.5 text-xs font-semibold">
+              <div className="flex items-center gap-2 sm:gap-3 pt-4 border-t border-cream-300">
+                <div className="flex items-center border border-cream-300 rounded-xl bg-cream-50 px-1.5 sm:px-2 py-1.5 text-xs font-semibold shrink-0">
                   <button onClick={() => setQuantity(Math.max(1, quantity - 1))} className="p-1 hover:text-forest-700 text-espresso-900">
                     <Minus size={12} />
                   </button>
-                  <span className="w-6 text-center font-mono font-bold">{quantity}</span>
+                  <span className="w-5 sm:w-6 text-center font-mono font-bold">{quantity}</span>
                   <button onClick={() => setQuantity(quantity + 1)} className="p-1 hover:text-forest-700 text-espresso-900">
                     <Plus size={12} />
                   </button>
@@ -299,13 +299,13 @@ export const ProductDetailModal = () => {
                 <button
                   onClick={handleAddToCart}
                   disabled={selectedProductDetail.stock === 0}
-                  className={`flex-1 font-semibold text-xs py-3 rounded-xl shadow transition-all flex items-center justify-center gap-2 ${
+                  className={`flex-1 min-w-0 font-semibold text-[11px] sm:text-xs py-3 px-2.5 sm:px-4 rounded-xl shadow transition-all flex items-center justify-center gap-1.5 sm:gap-2 whitespace-nowrap ${
                     selectedProductDetail.stock === 0
                       ? 'bg-cream-300 text-espresso-900/50 cursor-not-allowed'
                       : 'bg-forest-700 hover:bg-forest-800 text-cream-100'
                   }`}
                 >
-                  <ShoppingBag size={14} />
+                  <ShoppingBag size={14} className="shrink-0" />
                   <span>
                     {selectedProductDetail.stock === 0
                       ? 'Out of Stock'
@@ -315,7 +315,7 @@ export const ProductDetailModal = () => {
 
                 <button
                   onClick={() => toggleWishlist(selectedProductDetail.id)}
-                  className="p-3 border border-cream-300 rounded-xl bg-cream-50 hover:bg-cream-200 text-espresso-900 transition-colors"
+                  className="p-2.5 sm:p-3 border border-cream-300 rounded-xl bg-cream-50 hover:bg-cream-200 text-espresso-900 transition-colors shrink-0"
                 >
                   <Heart size={16} className={isFav ? "fill-amberGold-500 text-amberGold-500" : ""} />
                 </button>
@@ -327,11 +327,11 @@ export const ProductDetailModal = () => {
 
           {/* CUSTOMER REVIEWS & RATING SECTION */}
           <div className="border-t border-cream-300 pt-6 space-y-6">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="font-serif text-xl font-bold text-espresso-900 flex items-center gap-2">
-                  <span>Customer Reviews & Ratings</span>
-                  <span className="text-xs bg-cream-200 border border-cream-300 text-forest-700 font-mono font-bold px-2.5 py-0.5 rounded-full">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <h3 className="font-serif text-lg sm:text-xl font-bold text-espresso-900 flex flex-wrap items-center gap-2">
+                  <span>Customer Reviews &amp; Ratings</span>
+                  <span className="text-xs bg-cream-200 border border-cream-300 text-forest-700 font-mono font-bold px-2.5 py-0.5 rounded-full whitespace-nowrap shrink-0">
                     ⭐ {selectedProductDetail.rating !== undefined ? selectedProductDetail.rating : 4.8} / 5
                   </span>
                 </h3>
@@ -340,7 +340,7 @@ export const ProductDetailModal = () => {
 
               <button
                 onClick={() => setShowReviewForm(!showReviewForm)}
-                className="bg-espresso-900 hover:bg-espresso-800 text-cream-100 px-4 py-2 rounded-xl text-xs font-semibold shadow transition-all flex items-center gap-1.5"
+                className="self-start sm:self-auto bg-espresso-900 hover:bg-espresso-800 text-cream-100 px-4 py-2 rounded-xl text-xs font-semibold shadow transition-all flex items-center gap-1.5 whitespace-nowrap shrink-0"
               >
                 <MessageSquarePlus size={15} />
                 <span>{showReviewForm ? 'Cancel' : 'Write a Review'}</span>
